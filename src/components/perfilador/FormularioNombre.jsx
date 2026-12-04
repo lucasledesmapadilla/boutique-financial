@@ -1,7 +1,14 @@
 import { useState } from 'react'
+import { useIdioma } from '../../i18n/contexto.js'
+
+const TEXTOS = {
+  es: { nombre: 'Nombre y Apellido', comenzar: 'Comenzar →' },
+  en: { nombre: 'Full name', comenzar: 'Start →' },
+}
 
 export default function FormularioNombre({ valorInicial = '', onComenzar }) {
   const [nombre, setNombre] = useState(valorInicial)
+  const t = TEXTOS[useIdioma().idioma]
 
   const enviar = (e) => {
     e.preventDefault()
@@ -12,7 +19,7 @@ export default function FormularioNombre({ valorInicial = '', onComenzar }) {
     <form onSubmit={enviar}>
       <label className="block">
         <span className="block text-[12.3px] font-bold uppercase leading-[19px] tracking-[0.04em] text-slate">
-          Nombre y Apellido <span className="text-gold">*</span>
+          {t.nombre} <span className="text-gold">*</span>
         </span>
         <input
           name="nombre"
@@ -26,7 +33,7 @@ export default function FormularioNombre({ valorInicial = '', onComenzar }) {
         />
       </label>
       <button type="submit" className="btn-gold mt-[23px] h-12 w-[216px] max-w-full cursor-pointer">
-        Comenzar →
+        {t.comenzar}
       </button>
     </form>
   )

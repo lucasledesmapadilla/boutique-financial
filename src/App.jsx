@@ -4,29 +4,35 @@ import Header from './components/Header.jsx'
 import Footer from './components/Footer.jsx'
 import WhatsAppButton from './components/WhatsAppButton.jsx'
 import PerfiladorProvider from './components/perfilador/PerfiladorProvider.jsx'
+import IdiomaProvider from './i18n/IdiomaProvider.jsx'
+import { useIdioma } from './i18n/contexto.js'
 import Inicio from './pages/Inicio.jsx'
 import Nosotros from './pages/Nosotros.jsx'
 import Servicios from './pages/Servicios.jsx'
 import Prensa from './pages/Prensa.jsx'
 import { MARCA } from './data/contacto.js'
 
-const TITULOS = {
-  '/': MARCA,
-  '/nosotros': `Nosotros — ${MARCA}`,
-  '/servicios': `Servicios — ${MARCA}`,
-  '/prensa': `Prensa — ${MARCA}`,
+const SECCIONES = {
+  es: { '/nosotros': 'Nosotros', '/servicios': 'Servicios', '/prensa': 'Prensa' },
+  en: { '/nosotros': 'About', '/servicios': 'Services', '/prensa': 'Press' },
 }
 
-function useScrollAlNavegar() {
+function useTituloYScroll() {
   const { pathname, key } = useLocation()
+  const { idioma } = useIdioma()
+
   useEffect(() => {
-    document.title = TITULOS[pathname] ?? MARCA
     window.scrollTo({ top: 0, behavior: 'instant' })
   }, [pathname, key])
+
+  useEffect(() => {
+    const seccion = SECCIONES[idioma][pathname]
+    document.title = seccion ? `${seccion} — ${MARCA}` : MARCA
+  }, [pathname, idioma])
 }
 
-export default function App() {
-  useScrollAlNavegar()
+function Sitio() {
+  useTituloYScroll()
   return (
     <PerfiladorProvider>
       <Header />
@@ -42,5 +48,13 @@ export default function App() {
       <Footer />
       <WhatsAppButton />
     </PerfiladorProvider>
+  )
+}
+
+export default function App() {
+  return (
+    <IdiomaProvider>
+      <Sitio />
+    </IdiomaProvider>
   )
 }

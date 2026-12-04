@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Check, X } from 'lucide-react'
+import { LOCALES } from '../../i18n/contexto.js'
 
 const HORARIOS = ['10:00', '11:30', '14:00', '15:30', '17:00']
 
@@ -13,7 +14,50 @@ function proximosDiasHabiles(cantidad = 5) {
   return dias
 }
 
-const formato = (fecha, opciones) => fecha.toLocaleDateString('es-AR', opciones)
+const TEXTOS = {
+  es: {
+    eyebrow: 'Reunión inicial',
+    cerrar: 'Cerrar agenda',
+    reservada: 'Reunión reservada',
+    confirmacion: (nombre, fecha, hora) => (
+      <>
+        {nombre}, te esperamos el{' '}
+        <strong>
+          {fecha} a las {hora}
+        </strong>{' '}
+        (hora de Buenos Aires).
+      </>
+    ),
+    simulacion: 'Simulación de demo: no se envió ninguna invitación.',
+    listo: 'Listo',
+    elegir: 'Elegí día y horario',
+    dia: 'Día',
+    horario: 'Horario',
+    zona: 'Horarios de Buenos Aires (GMT−3). La reunión puede ser por videollamada.',
+    confirmar: 'Confirmar reserva',
+  },
+  en: {
+    eyebrow: 'Initial meeting',
+    cerrar: 'Close scheduler',
+    reservada: 'Meeting booked',
+    confirmacion: (nombre, fecha, hora) => (
+      <>
+        {nombre}, we’ll see you on{' '}
+        <strong>
+          {fecha} at {hora}
+        </strong>{' '}
+        (Buenos Aires time).
+      </>
+    ),
+    simulacion: 'Demo simulation: no invitation was sent.',
+    listo: 'Done',
+    elegir: 'Choose a day and time',
+    dia: 'Day',
+    horario: 'Time',
+    zona: 'Times are in Buenos Aires time (GMT−3). The meeting can be held by video call.',
+    confirmar: 'Confirm booking',
+  },
+}
 
 const opcion = (marcada) =>
   `cursor-pointer rounded-[2px] border px-2 py-2.5 text-[14px] leading-5 transition-colors hover:border-gold ${
@@ -23,7 +67,9 @@ const opcion = (marcada) =>
 const subtitulo = 'mb-2.5 text-[12.3px] font-bold uppercase tracking-[0.08em] text-slate'
 
 /** Modal de reserva. Es una simulación: no envía invitaciones ni guarda datos. */
-export default function AgendarReunion({ nombre, onCerrar }) {
+export default function AgendarReunion({ nombre, idioma, onCerrar }) {
+  const t = TEXTOS[idioma]
+  const formato = (fecha, opciones) => fecha.toLocaleDateString(LOCALES[idioma], opciones)
   const [dias] = useState(proximosDiasHabiles)
   const [dia, setDia] = useState(null)
   const [hora, setHora] = useState(null)
@@ -60,8 +106,8 @@ export default function AgendarReunion({ nombre, onCerrar }) {
       className="m-auto max-h-[92dvh] w-[min(92vw,480px)] overflow-y-auto rounded-[4px] border-0 bg-white p-6 text-ink shadow-2xl backdrop:bg-night/70 md:p-8"
     >
       <div className="flex items-start justify-between gap-4">
-        <p className="eyebrow text-gold">Reunión inicial</p>
-        <button type="button" onClick={onCerrar} aria-label="Cerrar agenda" className="-mt-2 -mr-2 cursor-pointer p-2 hover:text-gold">
+        <p className="eyebrow text-gold">{t.eyebrow}</p>
+        <button type="button" onClick={onCerrar} aria-label={t.cerrar} className="-mt-2 -mr-2 cursor-pointer p-2 hover:text-gold">
           <X size={20} />
         </button>
       </div>
@@ -72,27 +118,23 @@ export default function AgendarReunion({ nombre, onCerrar }) {
             <Check size={26} />
           </span>
           <h3 id="titulo-reunion" ref={titulo} tabIndex={-1} className="title-serif mt-4 text-[28px] outline-none">
-            Reunión reservada
+            {t.reservada}
           </h3>
           <p className="mt-3 break-words text-[15px] leading-6">
-            {nombre}, te esperamos el{' '}
-            <strong>
-              {formato(dias[dia], { weekday: 'long', day: 'numeric', month: 'long' })} a las {hora}
-            </strong>
-            .
+            {t.confirmacion(nombre, formato(dias[dia], { weekday: 'long', day: 'numeric', month: 'long' }), hora)}
           </p>
-          <p className="mt-3 text-[12.5px] leading-5 text-slate">Simulación de demo: no se envió ninguna invitación.</p>
+          <p className="mt-3 text-[12.5px] leading-5 text-slate">{t.simulacion}</p>
           <button type="button" onClick={onCerrar} className="btn-gold mt-6 h-12 cursor-pointer px-10">
-            Listo
+            {t.listo}
           </button>
         </div>
       ) : (
         <>
           <h3 id="titulo-reunion" ref={titulo} tabIndex={-1} className="title-serif mt-2 text-[28px] outline-none">
-            Elegí día y horario
+            {t.elegir}
           </h3>
           <fieldset className="mt-5">
-            <legend className={subtitulo}>Día</legend>
+            <legend className={subtitulo}>{t.dia}</legend>
             <div className="grid grid-cols-3 gap-2 sm:grid-cols-5">
               {dias.map((d, i) => (
                 <button key={d.toISOString()} type="button" aria-pressed={dia === i} onClick={() => setDia(i)} className={opcion(dia === i)}>
@@ -103,7 +145,7 @@ export default function AgendarReunion({ nombre, onCerrar }) {
             </div>
           </fieldset>
           <fieldset className="mt-5">
-            <legend className={subtitulo}>Horario</legend>
+            <legend className={subtitulo}>{t.horario}</legend>
             <div className="grid grid-cols-3 gap-2 sm:grid-cols-5">
               {HORARIOS.map((h) => (
                 <button key={h} type="button" aria-pressed={hora === h} onClick={() => setHora(h)} className={opcion(hora === h)}>
@@ -111,6 +153,7 @@ export default function AgendarReunion({ nombre, onCerrar }) {
                 </button>
               ))}
             </div>
+            <p className="mt-2.5 text-[12.5px] leading-5 text-slate">{t.zona}</p>
           </fieldset>
           <button
             type="button"
@@ -118,7 +161,7 @@ export default function AgendarReunion({ nombre, onCerrar }) {
             onClick={() => setConfirmada(true)}
             className="btn-gold mt-7 h-12 w-full cursor-pointer disabled:cursor-not-allowed disabled:opacity-45 disabled:hover:brightness-100"
           >
-            Confirmar reserva
+            {t.confirmar}
           </button>
         </>
       )}

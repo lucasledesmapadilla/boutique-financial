@@ -60,15 +60,30 @@ const MOTIVOS = {
   ),
 }
 
-/* Fondo vectorial propio de las portadas; arranca debajo del encabezado fijo (84px). */
-export function HeroBg({ motivo }) {
+/* Velo oscuro sobre las fotos: más denso a la izquierda y abajo, donde va el texto. */
+const VELO =
+  'linear-gradient(180deg, rgba(7,26,30,0.55) 0%, rgba(7,26,30,0.25) 35%, rgba(7,26,30,0.85) 100%), linear-gradient(90deg, rgba(7,26,30,0.9) 0%, rgba(7,26,30,0.55) 55%, rgba(7,26,30,0.3) 100%)'
+
+/*
+ * Fondo de las portadas. Ocupa también la franja del encabezado fijo, que es
+ * semitransparente. Con `foto` muestra la imagen bajo un velo; si no, un motivo vectorial.
+ */
+export function HeroBg({ motivo, foto, posicion = 'center' }) {
+  if (foto) {
+    return (
+      <div aria-hidden="true" className="absolute inset-0 -z-10 overflow-hidden bg-navy">
+        <img src={foto} alt="" className="size-full object-cover" style={{ objectPosition: posicion }} />
+        <div className="absolute inset-0" style={{ background: VELO }} />
+      </div>
+    )
+  }
   const id = `fondo-${motivo}`
   return (
     <svg
       aria-hidden="true"
       viewBox="0 0 1600 900"
       preserveAspectRatio="xMidYMid slice"
-      className="absolute inset-x-0 top-[84px] -z-10 h-[calc(100%-84px)] w-full"
+      className="absolute inset-0 -z-10 size-full"
     >
       <defs>
         <linearGradient id={id} x1="1" y1="0" x2="0" y2="1">

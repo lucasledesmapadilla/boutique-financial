@@ -1,10 +1,34 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { X } from 'lucide-react'
 import { PREGUNTAS } from '../../data/perfilador.js'
+import { useIdioma } from '../../i18n/contexto.js'
 import FormularioNombre from './FormularioNombre.jsx'
 import Resultado from './Resultado.jsx'
 
-const TOTAL = PREGUNTAS.length
+const TOTAL = PREGUNTAS.es.length
+
+const TEXTOS = {
+  es: {
+    perfilador: 'Perfilador de inversor',
+    cerrar: 'Cerrar',
+    progreso: 'Progreso',
+    pasoInicial: 'Paso inicial',
+    titulo: <>Conozcamos tu <em className="font-normal text-gold">perfil de inversor</em>.</>,
+    intro: `Son ${TOTAL} preguntas breves. Al final vas a ver tu perfil y una distribución sugerida por clase de activo.`,
+    pregunta: (n) => `Pregunta ${n} de ${TOTAL}`,
+    volver: '← Volver',
+  },
+  en: {
+    perfilador: 'Investor profiler',
+    cerrar: 'Close',
+    progreso: 'Progress',
+    pasoInicial: 'Getting started',
+    titulo: <>Let’s get to know your <em className="font-normal text-gold">investor profile</em>.</>,
+    intro: `There are ${TOTAL} short questions. At the end you’ll see your profile and a suggested allocation by asset class.`,
+    pregunta: (n) => `Question ${n} of ${TOTAL}`,
+    volver: '← Back',
+  },
+}
 const PAUSA_AVANCE = 260 // ms: deja ver la opción marcada antes de pasar de pantalla
 
 /** Onboarding a pantalla completa. Paso 0: nombre · 1 a 7: preguntas · 8: resultado. */
@@ -16,6 +40,8 @@ export default function Perfilador({ nombreInicial, onCerrar }) {
   const contenido = useRef(null)
   const titulo = useRef(null)
   const avance = useRef(null)
+  const { idioma } = useIdioma()
+  const t = TEXTOS[idioma]
 
   useLayoutEffect(() => {
     const d = dialogo.current
@@ -53,14 +79,14 @@ export default function Perfilador({ nombreInicial, onCerrar }) {
     irA(0)
   }
 
-  const pregunta = PREGUNTAS[paso - 1]
+  const pregunta = PREGUNTAS[idioma][paso - 1]
   const esResultado = paso > TOTAL
   const progreso = Math.min(paso, TOTAL)
 
   return (
     <dialog
       ref={dialogo}
-      aria-label="Perfilador de inversor"
+      aria-label={t.perfilador}
       onCancel={(e) => {
         if (e.target !== e.currentTarget) return
         e.preventDefault()
@@ -72,15 +98,15 @@ export default function Perfilador({ nombreInicial, onCerrar }) {
       <div className="flex h-full flex-col">
         <header className="bg-navy text-white">
           <div className="mx-auto flex h-[70px] max-w-[760px] items-center justify-between px-6">
-            <p className="eyebrow">Perfilador de inversor</p>
-            <button type="button" onClick={onCerrar} aria-label="Cerrar" className="-mr-2 cursor-pointer p-2 hover:text-gold">
+            <p className="eyebrow">{t.perfilador}</p>
+            <button type="button" onClick={onCerrar} aria-label={t.cerrar} className="-mr-2 cursor-pointer p-2 hover:text-gold">
               <X size={24} />
             </button>
           </div>
         </header>
         <div
           role="progressbar"
-          aria-label="Progreso"
+          aria-label={t.progreso}
           aria-valuemin={0}
           aria-valuemax={TOTAL}
           aria-valuenow={progreso}
@@ -93,14 +119,9 @@ export default function Perfilador({ nombreInicial, onCerrar }) {
           <div className="mx-auto w-full max-w-[680px] px-6 py-10 md:py-14">
             {paso === 0 && (
               <>
-                <p className="eyebrow text-gold">Paso inicial</p>
-                <h2 className="title-serif mt-3 text-[32px] md:text-[42px]">
-                  Conozcamos tu <em className="font-normal text-gold">perfil de inversor</em>.
-                </h2>
-                <p className="mt-4 mb-8 text-[16px] leading-[25.6px] text-slate">
-                  Son {TOTAL} preguntas breves. Al final vas a ver tu perfil y una distribución sugerida
-                  por clase de activo.
-                </p>
+                <p className="eyebrow text-gold">{t.pasoInicial}</p>
+                <h2 className="title-serif mt-3 text-[32px] md:text-[42px]">{t.titulo}</h2>
+                <p className="mt-4 mb-8 text-[16px] leading-[25.6px] text-slate">{t.intro}</p>
                 <FormularioNombre
                   valorInicial={nombre}
                   onComenzar={(n) => {
@@ -113,9 +134,7 @@ export default function Perfilador({ nombreInicial, onCerrar }) {
 
             {pregunta && (
               <div key={pregunta.id}>
-                <p className="eyebrow text-gold">
-                  Pregunta {paso} de {TOTAL}
-                </p>
+                <p className="eyebrow text-gold">{t.pregunta(paso)}</p>
                 <h2 id="pregunta" ref={titulo} tabIndex={-1} className="title-serif mt-3 text-[27px] outline-none md:text-[36px]">
                   {pregunta.texto}
                 </h2>
@@ -124,7 +143,7 @@ export default function Perfilador({ nombreInicial, onCerrar }) {
                     const marcada = respuestas[paso - 1] === i
                     return (
                       <button
-                        key={opcion}
+                        key={i}
                         type="button"
                         onClick={() => elegir(i)}
                         aria-pressed={marcada}
@@ -141,7 +160,7 @@ export default function Perfilador({ nombreInicial, onCerrar }) {
                   })}
                 </div>
                 <button type="button" onClick={() => irA(paso - 1)} className="mt-8 cursor-pointer text-[12.8px] font-bold uppercase tracking-[0.08em] hover:text-gold">
-                  ← Volver
+                  {t.volver}
                 </button>
               </div>
             )}

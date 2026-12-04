@@ -1,9 +1,11 @@
-import { WHATSAPP_URL } from '../data/contacto.js'
+import { whatsappUrl } from '../data/contacto.js'
+import { useIdioma } from '../i18n/contexto.js'
 
 export default function WhatsAppButton() {
+  const { idioma } = useIdioma()
   return (
     <a
-      href={WHATSAPP_URL}
+      href={whatsappUrl(idioma)}
       target="_blank"
       rel="noreferrer"
       aria-label="WhatsApp"

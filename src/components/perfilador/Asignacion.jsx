@@ -1,8 +1,15 @@
 import { useState } from 'react'
+import { useIdioma } from '../../i18n/contexto.js'
+
+const TEXTOS = {
+  es: { tabla: 'Distribución sugerida por clase de activo', clase: 'Clase de activo', peso: 'Peso' },
+  en: { tabla: 'Suggested allocation by asset class', clase: 'Asset class', peso: 'Weight' },
+}
 
 /** Barra segmentada (parte del todo) con su tabla como leyenda. */
 export default function Asignacion({ asignacion }) {
   const [activa, setActiva] = useState(null)
+  const t = TEXTOS[useIdioma().idioma]
   const resaltar = (clave) => ({
     onMouseEnter: () => setActiva(clave),
     onMouseLeave: () => setActiva(null),
@@ -38,11 +45,11 @@ export default function Asignacion({ asignacion }) {
       </div>
 
       <table className="mt-5 w-full border-collapse text-[15px]">
-        <caption className="sr-only">Distribución sugerida por clase de activo</caption>
+        <caption className="sr-only">{t.tabla}</caption>
         <thead className="sr-only">
           <tr>
-            <th scope="col">Clase de activo</th>
-            <th scope="col">Peso</th>
+            <th scope="col">{t.clase}</th>
+            <th scope="col">{t.peso}</th>
           </tr>
         </thead>
         <tbody>
