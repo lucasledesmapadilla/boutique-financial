@@ -1,0 +1,55 @@
+@import 'tailwindcss';
+
+@theme {
+  --font-sans: 'Inter Variable', Inter, system-ui, sans-serif;
+  --font-serif: 'Cormorant Garamond', Georgia, serif;
+
+  --color-navy: #091425;
+  --color-night: #01171c;
+  --color-cream: #f3f2ec;
+  --color-gold: #c1b067;
+  --color-gold-light: #dcce8a;
+  --color-ink: #01171c;
+  --color-slate: #4f5661;
+  --color-sand: #e1ded7;
+  --color-line: #ebebeb;
+  --color-line-dark: #203338;
+  --color-whatsapp: #25d366;
+}
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    -webkit-font-smoothing: antialiased;
+  }
+  body {
+    @apply bg-night font-sans text-ink;
+  }
+  button:not(:disabled),
+  select {
+    cursor: pointer;
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-gold);
+    outline-offset: 2px;
+  }
+}
+
+@layer components {
+  /* Contenedor general: 1200px con 32px de aire a cada lado */
+  .container-mm {
+    @apply mx-auto w-full max-w-[1200px] px-6 md:px-8;
+  }
+  .eyebrow {
+    @apply text-[12.7px] font-bold uppercase leading-5 tracking-[0.16em];
+  }
+  .title-serif {
+    @apply font-serif font-medium leading-[1.2];
+  }
+  .btn-gold {
+    @apply inline-flex items-center justify-center rounded-[2px] border border-gold bg-gold text-[12.8px] font-bold uppercase tracking-[0.1em] text-ink transition hover:brightness-110;
+  }
+  .btn-outline {
+    @apply inline-flex items-center justify-center rounded-[2px] border border-white/80 text-[12.8px] font-bold uppercase tracking-[0.1em] text-white transition hover:border-gold hover:text-gold;
+  }
+}

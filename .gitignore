@@ -1,0 +1,6 @@
+node_modules
+dist
+referencias/
+.claude/
+.env*
+*.log
