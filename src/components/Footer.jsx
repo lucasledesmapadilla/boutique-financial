@@ -17,7 +17,7 @@ const TEXTOS = {
     demo: 'Sitio de demostración',
     ficticios: 'Datos ficticios',
     derechos: 'Sitio de demostración con datos ficticios.',
-    credito: 'Demo interactiva desarrollada por Lucas Ledesma Padilla · Desarrollo Web & Automatización para Finanzas',
+    credito: 'Demo interactiva desarrollada por Lucas Ledesma Padilla · Desarrollo Web & Automatización para todo tipo de rubro',
   },
   en: {
     descripcion: 'Human-scale investment advice, from Buenos Aires for clients around the world.',
@@ -27,7 +27,7 @@ const TEXTOS = {
     demo: 'Demo site',
     ficticios: 'Fictitious data',
     derechos: 'Demo site with fictitious data.',
-    credito: 'Interactive demo built by Lucas Ledesma Padilla · Web Development & Automation for Finance',
+    credito: 'Interactive demo built by Lucas Ledesma Padilla · Web Development & Automation for every industry',
   },
 }
 
