@@ -1,9 +1,10 @@
 import { Link } from 'react-router-dom'
+import { MapPin } from 'lucide-react'
 import DolarWidget from '../components/DolarWidget.jsx'
 import FormularioNombre from '../components/perfilador/FormularioNombre.jsx'
 import { usePerfilador } from '../components/perfilador/contexto.js'
 import { FOTOS, HeroBg, Rule } from '../components/Ui.jsx'
-import { ATENCION, DIRECCION, TELEFONO, mapaUrl, whatsappUrl } from '../data/contacto.js'
+import { ATENCION, DIRECCION, TELEFONO, whatsappUrl } from '../data/contacto.js'
 import { useIdioma } from '../i18n/contexto.js'
 
 const ANCHOS_CIFRAS = ['sm:w-[196.5px]', 'sm:w-[226px]', '']
@@ -61,7 +62,7 @@ const TEXTOS = {
     telefono: 'Teléfono',
     atencion: 'Atención',
     consultar: 'Consultar por WhatsApp →',
-    mapa: 'Mapa de Puerto Madero (ubicación ficticia)',
+    mapa: '[Mapa de su oficina]',
   },
   en: {
     eyebrow: 'Global wealth advisory · Based in Buenos Aires',
@@ -112,7 +113,7 @@ const TEXTOS = {
     telefono: 'Phone',
     atencion: 'Meetings',
     consultar: 'Ask on WhatsApp →',
-    mapa: 'Map of Puerto Madero (fictitious location)',
+    mapa: '[Your office map]',
   },
 }
 
@@ -251,13 +252,11 @@ export default function Inicio() {
               {t.consultar}
             </a>
           </div>
-          <iframe
-            title={t.mapa}
-            src={mapaUrl(idioma)}
-            loading="lazy"
-            referrerPolicy="no-referrer-when-downgrade"
-            className="h-[420px] w-full border-0 bg-cream"
-          />
+          {/* Lugar reservado para el mapa: cada cliente inserta el de su oficina. */}
+          <div className="flex h-[420px] w-full flex-col items-center justify-center gap-4 border border-dashed border-line-dark bg-navy/40 text-white/55">
+            <MapPin className="size-8 text-gold" strokeWidth={1.5} aria-hidden="true" />
+            <p className="text-[15px] font-semibold tracking-[0.02em]">{t.mapa}</p>
+          </div>
         </div>
       </section>
     </>

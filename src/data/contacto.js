@@ -18,8 +18,6 @@ const SALUDO = {
 }
 export const whatsappUrl = (idioma) => enlaceWhatsApp(SALUDO[idioma])
 
-export const mapaUrl = (idioma) =>
-  `https://maps.google.com/maps?q=Puerto%20Madero%2C%20Buenos%20Aires&z=15&hl=${idioma}&output=embed`
 export const LINKEDIN_URL = 'https://www.linkedin.com/'
 export const INSTAGRAM_URL = 'https://www.instagram.com/'
 
