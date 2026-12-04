@@ -29,6 +29,15 @@ Demo interactiva de una plataforma web para una boutique ficticia de asesoramien
 * **DolarApi** (consumo de cotizaciones en tiempo real vía `fetch`)
 * **GitHub Pages** (despliegue automatizado)
 
+### Fotos de portada
+
+Fotos de [Unsplash](https://unsplash.com/), de uso libre bajo la [Licencia de Unsplash](https://unsplash.com/license):
+
+* Inicio: [Jan Weber](https://unsplash.com/photos/yVbPfo7jtMA)
+* Nosotros: [Sebastian Schuster](https://unsplash.com/photos/jde2KKApiwQ)
+* Servicios: [Dave Xu](https://unsplash.com/photos/0vHPFLQqzSs)
+* Prensa: [Jonathan Gong](https://unsplash.com/photos/izRQ870yJO8)
+
 ---
 
 ## 🚀 Cómo correr el proyecto localmente

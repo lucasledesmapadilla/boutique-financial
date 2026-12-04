@@ -1,3 +1,11 @@
+/** Fotos de portada (Unsplash, licencia gratuita), servidas desde public/img. */
+export const FOTOS = {
+  inicio: `${import.meta.env.BASE_URL}img/inicio.webp`,
+  nosotros: `${import.meta.env.BASE_URL}img/nosotros.webp`,
+  servicios: `${import.meta.env.BASE_URL}img/servicios.webp`,
+  prensa: `${import.meta.env.BASE_URL}img/prensa.webp`,
+}
+
 export function Rule({ className = '' }) {
   return <span aria-hidden="true" className={`block h-[2px] w-[30px] bg-gold ${className}`} />
 }
@@ -61,19 +69,24 @@ const MOTIVOS = {
 }
 
 /* Velo oscuro sobre las fotos: más denso a la izquierda y abajo, donde va el texto. */
-const VELO =
-  'linear-gradient(180deg, rgba(7,26,30,0.55) 0%, rgba(7,26,30,0.25) 35%, rgba(7,26,30,0.85) 100%), linear-gradient(90deg, rgba(7,26,30,0.9) 0%, rgba(7,26,30,0.55) 55%, rgba(7,26,30,0.3) 100%)'
+const VELOS = {
+  normal:
+    'linear-gradient(180deg, rgba(7,26,30,0.55) 0%, rgba(7,26,30,0.25) 35%, rgba(7,26,30,0.85) 100%), linear-gradient(90deg, rgba(7,26,30,0.9) 0%, rgba(7,26,30,0.55) 55%, rgba(7,26,30,0.3) 100%)',
+  // Para fotos que ya son oscuras: deja ver más la imagen.
+  suave:
+    'linear-gradient(180deg, rgba(7,26,30,0.35) 0%, rgba(7,26,30,0) 35%, rgba(7,26,30,0.7) 100%), linear-gradient(90deg, rgba(7,26,30,0.75) 0%, rgba(7,26,30,0.3) 55%, rgba(7,26,30,0) 100%)',
+}
 
 /*
  * Fondo de las portadas. Ocupa también la franja del encabezado fijo, que es
  * semitransparente. Con `foto` muestra la imagen bajo un velo; si no, un motivo vectorial.
  */
-export function HeroBg({ motivo, foto, posicion = 'center' }) {
+export function HeroBg({ motivo, foto, posicion = 'center', velo = 'normal' }) {
   if (foto) {
     return (
       <div aria-hidden="true" className="absolute inset-0 -z-10 overflow-hidden bg-navy">
         <img src={foto} alt="" className="size-full object-cover" style={{ objectPosition: posicion }} />
-        <div className="absolute inset-0" style={{ background: VELO }} />
+        <div className="absolute inset-0" style={{ background: VELOS[velo] }} />
       </div>
     )
   }

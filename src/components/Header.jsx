@@ -27,7 +27,7 @@ export default function Header() {
   useEffect(() => setOpen(false), [location])
 
   return (
-    <header className="fixed inset-x-0 top-0 z-40 border-b border-white/[0.08] bg-navy/80 backdrop-blur-sm">
+    <header className="fixed inset-x-0 top-0 z-40 border-b border-white/[0.08] bg-navy/70 backdrop-blur-[3px]">
       <div className="container-mm flex h-[83px] items-center justify-between">
         <Logo />
 

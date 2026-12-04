@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Calendar } from 'lucide-react'
-import { HeroBg } from '../components/Ui.jsx'
+import { FOTOS, HeroBg } from '../components/Ui.jsx'
 import { NOTAS } from '../data/prensa.js'
 import { LOCALES, useIdioma } from '../i18n/contexto.js'
 
@@ -65,7 +65,7 @@ export default function Prensa() {
   return (
     <>
       <section className="relative isolate flex min-h-[min(60svh,626px)] flex-col justify-end bg-navy pt-[140px] pb-[60px] text-white">
-        <HeroBg motivo="prensa" />
+        <HeroBg foto={FOTOS.prensa} />
         <div className="mx-auto w-full max-w-[664px] px-6 md:px-8">
           <Link to="/" className="block w-fit text-[13px] uppercase leading-5 tracking-[0.02em] text-white/65 hover:text-gold">
             {t.inicio}

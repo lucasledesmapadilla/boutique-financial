@@ -1,5 +1,5 @@
 import { Award, Compass, Eye, HeartHandshake, ShieldCheck, Target } from 'lucide-react'
-import { HeroBg, Rule } from '../components/Ui.jsx'
+import { FOTOS, HeroBg, Rule } from '../components/Ui.jsx'
 import { EQUIPO } from '../data/equipo.js'
 import { useIdioma } from '../i18n/contexto.js'
 
@@ -83,7 +83,7 @@ export default function Nosotros() {
   return (
     <>
       <section className="relative isolate flex min-h-[min(60svh,626px)] flex-col justify-end bg-navy pt-[140px] pb-[57px] text-white">
-        <HeroBg motivo="nosotros" />
+        <HeroBg foto={FOTOS.nosotros} posicion="center 40%" />
         <div className="mx-auto w-fit max-w-full px-6">
           <p className="eyebrow">{t.eyebrow}</p>
           <h1 className="title-serif text-[34px] md:text-[44px] md:!leading-[52px]">

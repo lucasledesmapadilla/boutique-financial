@@ -1,5 +1,5 @@
 import { ArrowRightLeft, CreditCard, Globe, Users } from 'lucide-react'
-import { HeroBg, Rule } from '../components/Ui.jsx'
+import { FOTOS, HeroBg, Rule } from '../components/Ui.jsx'
 import { whatsappUrl } from '../data/contacto.js'
 import { useIdioma } from '../i18n/contexto.js'
 
@@ -100,7 +100,7 @@ export default function Servicios() {
   return (
     <>
       <section className="relative isolate bg-navy pt-[180px] pb-[60px] text-white">
-        <HeroBg motivo="servicios" />
+        <HeroBg foto={FOTOS.servicios} posicion="center 65%" velo="suave" />
         <div className="container-mm">
           <p className="eyebrow">{t.eyebrow}</p>
           <h1 className="title-serif text-[36px] md:text-[48px] md:!leading-[56px]">{t.titulo}</h1>

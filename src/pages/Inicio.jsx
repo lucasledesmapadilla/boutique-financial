@@ -2,7 +2,7 @@ import { Link } from 'react-router-dom'
 import DolarWidget from '../components/DolarWidget.jsx'
 import FormularioNombre from '../components/perfilador/FormularioNombre.jsx'
 import { usePerfilador } from '../components/perfilador/contexto.js'
-import { HeroBg, Rule } from '../components/Ui.jsx'
+import { FOTOS, HeroBg, Rule } from '../components/Ui.jsx'
 import { ATENCION, DIRECCION, TELEFONO, mapaUrl, whatsappUrl } from '../data/contacto.js'
 import { useIdioma } from '../i18n/contexto.js'
 
@@ -130,7 +130,7 @@ export default function Inicio() {
       <DolarWidget />
 
       <section className="relative isolate flex min-h-[min(100svh,1042px)] flex-col justify-center bg-navy pt-[110px] pb-[135px] text-white">
-        <HeroBg motivo="inicio" />
+        <HeroBg foto={FOTOS.inicio} posicion="center 35%" velo="suave" />
         <div className="mx-auto w-full max-w-[844px] px-6 md:px-8">
           <p className="eyebrow text-gold">{t.eyebrow}</p>
           <h1 className="title-serif mt-[25px] max-w-[670px] text-[44px] !leading-[1.16] md:text-[68.4px]">{t.titulo}</h1>
