@@ -64,4 +64,4 @@ Este proyecto es una **demostración de portafolio** con fines ilustrativos. Tod
 
 ## 👤 Autor
 
-Desarrollado por **Lucas Ledesma Padilla** — *Desarrollo Web & Automatización para Finanzas*.
+Desarrollado por **Lucas Ledesma Padilla** — *Desarrollo Web & Automatización para todo tipo de rubro*.
