@@ -3,6 +3,7 @@ export const MARCA = 'Boutique Financial Advisory'
 export const TELEFONO = '+54 11 5555-0100'
 export const EMAIL = 'contacto@boutiquefinancial.example'
 export const DIRECCION = ['Calle Ficticia 1234, Piso 5', 'Puerto Madero, Buenos Aires']
+export const ATENCION = 'Presencial en Buenos Aires y remota en todo el mundo'
 
 // Sin número de destino: WhatsApp pide elegir el contacto, así no se escribe a nadie real.
 export const enlaceWhatsApp = (texto) => `https://wa.me/?text=${encodeURIComponent(texto)}`

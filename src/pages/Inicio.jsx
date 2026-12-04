@@ -3,12 +3,12 @@ import DolarWidget from '../components/DolarWidget.jsx'
 import FormularioNombre from '../components/perfilador/FormularioNombre.jsx'
 import { usePerfilador } from '../components/perfilador/contexto.js'
 import { HeroBg, Rule } from '../components/Ui.jsx'
-import { DIRECCION, MAPA_URL, TELEFONO, WHATSAPP_URL } from '../data/contacto.js'
+import { ATENCION, DIRECCION, MAPA_URL, TELEFONO, WHATSAPP_URL } from '../data/contacto.js'
 
 const CIFRAS = [
   { valor: '15+', lineas: ['Años en', 'los mercados'], ancho: 'sm:w-[196.5px]' },
   { valor: '1:1', lineas: ['Asesor', 'dedicado'], ancho: 'sm:w-[226px]' },
-  { valor: '3', lineas: ['Perfiles de', 'inversión'], ancho: '' },
+  { valor: '12', lineas: ['Países con', 'clientes'], ancho: '' },
 ]
 
 const SOLUCIONES = [
@@ -16,13 +16,13 @@ const SOLUCIONES = [
     icono: '◎',
     titulo: 'Personas y familias',
     texto:
-      'Ordenamos tus metas y tus plazos para armar una cartera que acompañe cada etapa de tu vida, con un seguimiento cercano.',
+      'Ordenamos tus metas y tus plazos para armar una cartera que acompañe cada etapa de tu vida, con un seguimiento cercano, vivas donde vivas.',
   },
   {
     icono: '💼',
     titulo: 'Compañías',
     texto:
-      'Gestionamos excedentes de caja y evaluamos vías de financiamiento para que tus planes de expansión tengan sustento.',
+      'Gestionamos excedentes de caja y evaluamos vías de financiamiento para que tus planes de expansión, dentro o fuera del país, tengan sustento.',
   },
   {
     icono: '🏛',
@@ -32,7 +32,12 @@ const SOLUCIONES = [
   },
 ]
 
-const VENTAJAS = ['Un asesor que conoce tu caso', 'Costos y riesgos explicados sin vueltas', 'Revisiones periódicas de tu cartera']
+const VENTAJAS = [
+  'Un asesor que conoce tu caso',
+  'Costos y riesgos explicados sin vueltas',
+  'Revisiones periódicas de tu cartera',
+  'Reuniones por videollamada, desde cualquier país',
+]
 
 export default function Inicio() {
   const abrirPerfilador = usePerfilador()
@@ -43,13 +48,13 @@ export default function Inicio() {
       <section className="relative isolate flex min-h-[min(100svh,1042px)] flex-col justify-center bg-navy pt-[110px] pb-[135px] text-white">
         <HeroBg motivo="inicio" />
         <div className="mx-auto w-full max-w-[844px] px-6 md:px-8">
-          <p className="eyebrow text-gold">Asesoría patrimonial · Buenos Aires</p>
+          <p className="eyebrow text-gold">Asesoría patrimonial global · Base en Buenos Aires</p>
           <h1 className="title-serif mt-[25px] max-w-[670px] text-[44px] !leading-[1.16] md:text-[68.4px]">
             Criterio y calma para <em className="whitespace-nowrap font-normal text-gold">tu patrimonio</em>.
           </h1>
           <p className="mt-[28px] max-w-[512px] text-[18px] leading-[29px] text-white/70">
-            Una firma de escala humana dedicada a las inversiones. Diseñamos con vos una estrategia clara,
-            medida y revisada de cerca.
+            Una firma de escala humana dedicada a las inversiones, con clientes en distintos países.
+            Diseñamos con vos una estrategia clara, estés donde estés.
           </p>
           <div className="mt-[35px] flex flex-wrap gap-4">
             <button type="button" onClick={() => abrirPerfilador()} className="btn-gold h-[53px] w-[197px] cursor-pointer">
@@ -89,8 +94,8 @@ export default function Inicio() {
               de riesgo; recién entonces armamos la estrategia y la acompañamos en el tiempo.
             </p>
             <p className="mt-[20px] text-[16px] leading-[25.6px]">
-              Trabajamos con <strong>arquitectura abierta</strong>, para elegir en cada caso las
-              alternativas que mejor se ajustan a tu perfil.
+              Trabajamos con <strong>arquitectura abierta</strong> y acceso a los principales mercados del
+              mundo, para elegir en cada caso las alternativas que mejor se ajustan a tu perfil.
             </p>
             <dl className="mt-10 flex flex-wrap justify-between gap-y-8 border-t border-sand pt-[41px] sm:justify-start">
               {CIFRAS.map((c) => (
@@ -172,7 +177,7 @@ export default function Inicio() {
         <div className="container-mm grid gap-12 lg:grid-cols-[1fr_608px] lg:gap-0">
           <div>
             <h2 className="title-serif text-[24px] leading-[30px]">
-              Te esperamos en <em className="font-normal text-gold">Puerto Madero</em>.
+              Base en Buenos Aires, <em className="font-normal text-gold">clientes en todo el mundo</em>.
             </h2>
             <Rule className="mt-[17px]" />
             <h3 className="mt-[28px] text-[12px] uppercase leading-5 tracking-[0.08em] text-white/60">Dirección</h3>
@@ -183,6 +188,8 @@ export default function Inicio() {
             </p>
             <h3 className="mt-[22px] text-[12px] uppercase leading-5 tracking-[0.08em] text-white/60">Teléfono</h3>
             <p className="mt-[7px] text-[17px] font-semibold leading-[27px]">{TELEFONO}</p>
+            <h3 className="mt-[22px] text-[12px] uppercase leading-5 tracking-[0.08em] text-white/60">Atención</h3>
+            <p className="mt-[7px] text-[17px] font-semibold leading-[27px]">{ATENCION}</p>
             <a href={WHATSAPP_URL} target="_blank" rel="noreferrer" className="btn-gold mt-[22px] h-[52px] w-[285px] max-w-full">
               Consultar por WhatsApp →
             </a>

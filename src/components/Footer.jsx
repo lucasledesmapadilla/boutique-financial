@@ -1,8 +1,8 @@
 import { Link } from 'react-router-dom'
-import { Mail, MapPin, Phone } from 'lucide-react'
+import { Globe, Mail, MapPin, Phone } from 'lucide-react'
 import Logo from './Logo.jsx'
 import { usePerfilador } from './perfilador/contexto.js'
-import { DIRECCION, EMAIL, INSTAGRAM_URL, LINKEDIN_URL, MARCA, NAV, TELEFONO } from '../data/contacto.js'
+import { ATENCION, DIRECCION, EMAIL, INSTAGRAM_URL, LINKEDIN_URL, MARCA, NAV, TELEFONO } from '../data/contacto.js'
 
 const social =
   'flex size-10 items-center justify-center rounded-[3px] border border-line-dark text-gold-light transition hover:border-gold'
@@ -18,8 +18,8 @@ export default function Footer() {
           <div>
             <Logo />
             <p className="mt-[17px] max-w-[330px] text-[14px] leading-[22.4px] text-white/65">
-              Asesoramiento de inversiones a escala humana: análisis propio, comunicación clara y
-              acompañamiento en cada etapa.
+              Asesoramiento de inversiones a escala humana, desde Buenos Aires para clientes de todo el
+              mundo.
             </p>
             <div className="mt-5 flex gap-3">
               <a href={LINKEDIN_URL} target="_blank" rel="noreferrer" className={social} aria-label="LinkedIn">
@@ -55,7 +55,7 @@ export default function Footer() {
 
           <div>
             <h2 className={`mt-px ${encabezado}`}>Contacto</h2>
-            <ul className="mt-[22px] space-y-[29px] text-[14px] leading-[22px]">
+            <ul className="mt-[22px] space-y-[20px] text-[14px] leading-[22px]">
               <li className="flex gap-3">
                 <MapPin className="mt-[3px] size-4 shrink-0 text-gold" />
                 <span>
@@ -63,6 +63,10 @@ export default function Footer() {
                   <br />
                   {DIRECCION[1]}
                 </span>
+              </li>
+                            <li className="flex gap-3">
+                <Globe className="mt-[3px] size-4 shrink-0 text-gold" />
+                <span>{ATENCION}</span>
               </li>
               <li className="flex gap-3">
                 <Phone className="mt-[3px] size-4 shrink-0 text-gold" />

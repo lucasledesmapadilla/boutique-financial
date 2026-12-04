@@ -1,4 +1,4 @@
-import { ArrowRightLeft, CreditCard, Users } from 'lucide-react'
+import { ArrowRightLeft, CreditCard, Globe, Users } from 'lucide-react'
 import { HeroBg, Rule } from '../components/Ui.jsx'
 import { WHATSAPP_URL } from '../data/contacto.js'
 
@@ -37,14 +37,15 @@ const Apreton = ({ className }) => (
 )
 
 const SERVICIOS = [
-  { Icono: Barras, titulo: 'Renta Variable', texto: 'Operatoria en acciones de la plaza local y del exterior. Te ayudamos a elegir sectores y compañías, cursar las órdenes y seguir cada posición.' },
-  { Icono: Documento, titulo: 'Renta Fija', texto: 'Títulos públicos y deuda de empresas, en moneda local o extranjera. Comparamos emisores, plazos y flujos de pago para ordenar tus vencimientos.' },
-  { Icono: Anillos, titulo: 'Fondos Comunes de Inversión', texto: 'Acceso a fondos de distintas administradoras y estilos de gestión. Filtramos las opciones según tu plazo, tu moneda y tu tolerancia al riesgo.' },
-  { Icono: Onda, titulo: 'Caución Bursátil', texto: 'Una forma de colocar saldos disponibles por períodos breves, con la tasa pactada al inicio. Útil para que la liquidez transitoria no quede inmóvil.' },
-  { Icono: ArrowRightLeft, titulo: 'Dólar MEP y CCL', texto: 'Gestionamos operaciones de cambio a través del mercado bursátil, atentos al precio, a los plazos de liquidación y a la normativa.' },
+  { Icono: Barras, titulo: 'Renta Variable', texto: 'Acciones y ETF de las principales bolsas del mundo. Te ayudamos a elegir regiones, sectores y compañías, cursar las órdenes y seguir cada posición.' },
+  { Icono: Documento, titulo: 'Renta Fija', texto: 'Bonos soberanos y corporativos de distintos países y monedas. Comparamos emisores, plazos y flujos de pago para ordenar tus vencimientos.' },
+  { Icono: Anillos, titulo: 'Fondos de Inversión', texto: 'Fondos locales e internacionales de distintas administradoras y estilos de gestión. Filtramos las opciones según tu plazo, tu moneda y tu tolerancia al riesgo.' },
+  { Icono: Onda, titulo: 'Gestión de Liquidez', texto: 'Colocaciones de corto plazo para saldos disponibles, en distintas monedas y con la tasa pactada al inicio. Útil para que la liquidez transitoria no quede inmóvil.' },
+  { Icono: ArrowRightLeft, titulo: 'Cambio de Divisas', texto: 'Gestionamos operaciones de cambio entre monedas y mercados, atentos al precio, a los plazos de liquidación y a la normativa de cada país.' },
   { Icono: CreditCard, titulo: 'Cheques, Pagarés y Facturas de Crédito', texto: 'Descuento e inversión en instrumentos de pago diferido a través del mercado. Una vía para que las empresas adelanten cobros y los inversores coloquen fondos a plazos definidos.' },
   { Icono: Users, titulo: 'Family Office', texto: 'Una mirada de conjunto sobre el patrimonio familiar: inversiones, liquidez y sucesión, coordinadas bajo un mismo criterio.' },
   { Icono: Apreton, titulo: 'Finanzas Corporativas', texto: 'Acompañamos procesos de compra, venta o capitalización de empresas: desde la valuación inicial hasta la negociación y la firma del acuerdo.' },
+  { Icono: Globe, titulo: 'Clientes en el Exterior', texto: 'Asesoramiento remoto para quienes viven o invierten desde otro país: cuentas internacionales, coordinación entre jurisdicciones y reuniones por videollamada.' },
 ]
 
 const ESTADISTICAS = [
@@ -63,8 +64,8 @@ export default function Servicios() {
             Cada objetivo, <em className="font-normal text-gold">su herramienta</em>.
           </h1>
           <p className="mt-[20px] max-w-[540px] text-[16px] leading-[25.6px]">
-            Reunimos en un mismo lugar alternativas de inversión y financiamiento para personas,
-            compañías y organizaciones.
+            Reunimos alternativas de inversión y financiamiento en los principales mercados del mundo,
+            para personas, compañías y organizaciones.
           </p>
         </div>
       </section>
@@ -81,7 +82,7 @@ export default function Servicios() {
             <p className="mt-[28px] max-w-[580px] text-[15px] leading-6 text-slate">{texto}</p>
           </li>
         ))}
-        <li aria-hidden="true" className="hidden bg-cream lg:block" />
+        
       </ul>
 
       <section className="border-b border-white/10 bg-night py-[110px] text-white">
@@ -126,7 +127,7 @@ export default function Servicios() {
           <h2 className="title-serif text-[24px] leading-[29px]">¿Querés revisar tu situación con nosotros?</h2>
           <p className="mx-auto mt-[18px] max-w-[490px] text-[16px] leading-[25.6px]">
             Contanos qué te preocupa o qué querés lograr y vemos juntos por dónde conviene
-            empezar, sea para vos o para tu empresa.
+            empezar, sea para vos o para tu empresa, desde cualquier país.
           </p>
           <a href={WHATSAPP_URL} target="_blank" rel="noreferrer" className="btn-gold mt-[32px] h-[52px] w-[278px] max-w-full">
             Iniciar conversación →

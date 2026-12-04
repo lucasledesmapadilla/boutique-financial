@@ -7,7 +7,7 @@ const PROPOSITO = [
     Icono: Target,
     titulo: 'Misión',
     texto:
-      'Ayudar a cada persona y organización a invertir con un plan propio, entendiendo qué riesgos asume, por qué los asume y cómo se vinculan con aquello que quiere conseguir.',
+      'Ayudar a cada persona y organización, esté donde esté, a invertir con un plan propio: entendiendo qué riesgos asume, por qué los asume y cómo se vinculan con lo que quiere conseguir.',
   },
   {
     Icono: Compass,
@@ -40,7 +40,7 @@ export default function Nosotros() {
         <div className="mx-auto w-fit max-w-full px-6">
           <p className="eyebrow">Nosotros</p>
           <h1 className="title-serif text-[34px] md:text-[44px] md:!leading-[52px]">
-            Una firma de inversiones de trato cercano.
+            Trato cercano, alcance internacional.
           </h1>
         </div>
       </section>
@@ -55,11 +55,12 @@ export default function Nosotros() {
             <p>
               Somos un equipo reducido por decisión propia. Preferimos acompañar a menos clientes y
               hacerlo bien: con tiempo para escuchar, explicar cada alternativa sin tecnicismos y
-              revisar juntos el rumbo cuando cambian el contexto o tus planes.
+              revisar juntos el rumbo cuando cambian el contexto o tus planes. La distancia no cambia eso:
+              acompañamos a clientes de distintos países con la misma cercanía.
             </p>
             <p className="mt-[22px]">
-              Trabajamos con <strong>arquitectura abierta</strong>, para elegir en cada caso las
-              alternativas que mejor se ajustan a tu perfil.
+              Trabajamos con <strong>arquitectura abierta</strong> y acceso a los principales mercados del
+              mundo, para elegir en cada caso las alternativas que mejor se ajustan a tu perfil.
             </p>
           </div>
         </div>
