@@ -1,8 +1,8 @@
 // Backend del motor cuantitativo (backend/main.py).
-// Para producción, poner en URL_PRODUCCION la dirección pública de la API. Mientras esté vacía,
-// el sitio publicado funciona como demo estática: no llama a ningún servidor.
+// URL_PRODUCCION es la dirección pública de la API. Si queda vacía, el sitio publicado
+// funciona como demo estática: no llama a ningún servidor.
 // GET /api/submissions exige la clave del asesor (header X-Advisor-Key): publicar la API solo con HTTPS.
-const URL_PRODUCCION = ''
+const URL_PRODUCCION = 'https://boutique-financial.onrender.com'
 const URL_LOCAL = 'http://localhost:8000'
 
 const esLocal = ['localhost', '127.0.0.1'].includes(window.location.hostname)
