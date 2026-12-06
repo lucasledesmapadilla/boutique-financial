@@ -1,0 +1,18 @@
+# Despliegue de backend/ en Render (New > Blueprint). Mientras no se fusione, usar la rama de abajo.
+services:
+  - type: web
+    name: boutique-financial-api
+    runtime: python
+    plan: free
+    branch: motor-asset-allocation  # cambiar a main después de fusionar
+    rootDir: backend
+    # Los precios se bajan al construir para que la API arranque con datos. Si Yahoo falla,
+    # el despliegue sigue y la API los descarga sola al arrancar.
+    buildCommand: pip install -r requirements.txt && (python update_data.py || echo "Sin precios en el build")
+    startCommand: uvicorn main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.13.5
+      - key: ADVISOR_API_KEY
+        sync: false  # Render la pide al crear el servicio; no usar la clave de ejemplo

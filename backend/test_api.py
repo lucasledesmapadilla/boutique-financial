@@ -160,6 +160,27 @@ def test_abrir_la_api_en_el_navegador_no_da_404(anonimo):
     assert anonimo.get("/favicon.ico").status_code == 204
 
 
+@pytest.mark.parametrize("metodo, ruta, header", [("POST", "/api/submit", "content-type"), ("GET", "/api/submissions", "x-advisor-key")])
+def test_cors_permite_la_web_de_github_pages(cliente, metodo, ruta, header):
+    pages = "https://lucasledesmapadilla.github.io"
+    previo = cliente.options(
+        ruta, headers={"Origin": pages, "Access-Control-Request-Method": metodo, "Access-Control-Request-Headers": header}
+    )
+    assert previo.status_code == 200
+    assert previo.headers["access-control-allow-origin"] == pages
+    ajeno = cliente.options(ruta, headers={"Origin": "https://otra-cuenta.github.io", "Access-Control-Request-Method": metodo})
+    assert "access-control-allow-origin" not in ajeno.headers
+
+
+def test_el_dominio_de_render_queda_permitido(monkeypatch):
+    monkeypatch.delenv("RENDER_EXTERNAL_HOSTNAME", raising=False)
+    monkeypatch.delenv("BFA_ALLOWED_HOSTS", raising=False)
+    assert main.hosts_permitidos() == ["localhost", "127.0.0.1"]
+    monkeypatch.setenv("RENDER_EXTERNAL_HOSTNAME", "mi-api.onrender.com")
+    monkeypatch.setenv("BFA_ALLOWED_HOSTS", "api.ejemplo.com")
+    assert main.hosts_permitidos() == ["localhost", "127.0.0.1", "mi-api.onrender.com", "api.ejemplo.com"]
+
+
 def test_cors_solo_para_origenes_locales(cliente):
     local = cliente.get("/api/submissions", headers={"Origin": "http://localhost:5173"})
     assert local.headers["access-control-allow-origin"] == "http://localhost:5173"

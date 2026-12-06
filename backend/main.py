@@ -1,7 +1,7 @@
 """API del perfilador: recibe el formulario, corre el motor y guarda todo en SQLite.
 
 Con el servidor en marcha, los precios se actualizan solos en segundo plano (actualizador.py);
-BFA_ACTUALIZAR_PRECIOS=0 lo desactiva.
+BFA_ACTUALIZAR_PRECIOS=0 lo desactiva. Para desplegar en Render ver render.yaml.
 
 GET /api/submissions devuelve datos de todos los clientes y exige el header X-Advisor-Key,
 que se compara con la variable de entorno ADVISOR_API_KEY (ver .env.example). Si se expone
@@ -52,11 +52,22 @@ def _lista_env(nombre: str) -> list[str]:
     return [v.strip() for v in os.getenv(nombre, "").split(",") if v.strip()]
 
 
-# CORS: cualquier puerto de la propia máquina, más lo que se declare para producción.
+def hosts_permitidos() -> list[str]:
+    """Nombres con los que se acepta que llamen a la API (header Host).
+
+    Render define RENDER_EXTERNAL_HOSTNAME con el dominio onrender.com del servicio, que es
+    también el que usan sus chequeos de salud. Un dominio propio va en BFA_ALLOWED_HOSTS.
+    """
+    de_render = _lista_env("RENDER_EXTERNAL_HOSTNAME")
+    return ["localhost", "127.0.0.1", *de_render, *_lista_env("BFA_ALLOWED_HOSTS")]
+
+
+# CORS: la web publicada en GitHub Pages, cualquier puerto de la propia máquina y lo que se
+# agregue en BFA_CORS_ORIGINS. Un origen es esquema y dominio, sin la ruta /boutique-financial/.
 # No se usa "*": cualquier página abierta en el navegador podría leer los datos de los clientes.
+ORIGEN_PAGES = "https://lucasledesmapadilla.github.io"
 ORIGEN_LOCAL = r"https?://(localhost|127\.0\.0\.1)(:\d+)?"
-ORIGENES_EXTRA = _lista_env("BFA_CORS_ORIGINS")
-HOSTS_PERMITIDOS = ["localhost", "127.0.0.1", *_lista_env("BFA_ALLOWED_HOSTS")]
+ORIGENES = [ORIGEN_PAGES, *_lista_env("BFA_CORS_ORIGINS")]
 
 log = logging.getLogger("uvicorn.error")
 
@@ -84,10 +95,10 @@ async def ciclo_de_vida(app: FastAPI):
 
 
 app = FastAPI(title="Boutique Financial Advisory · Motor cuantitativo", lifespan=ciclo_de_vida)
-app.add_middleware(TrustedHostMiddleware, allowed_hosts=HOSTS_PERMITIDOS)
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=hosts_permitidos())
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=ORIGENES_EXTRA,
+    allow_origins=ORIGENES,
     allow_origin_regex=ORIGEN_LOCAL,
     allow_methods=["GET", "POST"],
     allow_headers=["Content-Type", "X-Advisor-Key"],

@@ -94,6 +94,23 @@ Mientras está en marcha, la API mantiene los precios al día ([`backend/actuali
 
 Se desactiva con `BFA_ACTUALIZAR_PRECIOS=0`; conviene hacerlo si la API corre con varios procesos o si ya usás una tarea programada.
 
+### Despliegue de la API en Render
+
+[`render.yaml`](render.yaml) describe el servicio (**New → Blueprint**, rama `motor-asset-allocation`). Para crearlo a mano como **Web Service**:
+
+| Campo | Valor |
+|---|---|
+| Root Directory | `backend` |
+| Build Command | `pip install -r requirements.txt && (python update_data.py \|\| echo "Sin precios en el build")` |
+| Start Command | `uvicorn main:app --host 0.0.0.0 --port $PORT` |
+| Health Check Path | `/` |
+| `PYTHON_VERSION` | `3.13.5` |
+| `ADVISOR_API_KEY` | una clave propia, larga y aleatoria |
+
+El dominio `onrender.com` del servicio y la web de GitHub Pages ya quedan permitidos. Un dominio propio va en `BFA_ALLOWED_HOSTS`, y otros orígenes web en `BFA_CORS_ORIGINS`. Para que la web publicada use la API, poner su dirección en `URL_PRODUCCION` de [`src/data/api.js`](src/data/api.js) y desplegar desde `main`.
+
+En el plan gratuito de Render el disco es efímero: **la base de clientes se borra en cada despliegue, reinicio o suspensión**. El servicio se suspende tras 15 minutos sin tráfico y tarda alrededor de un minuto en volver. Para conservar los datos hace falta un plan con disco persistente (y `BFA_DB` apuntando a él) o una base externa.
+
 #### Workflow de GitHub (opcional)
 
 El workflow [`update_prices.yml`](.github/workflows/update_prices.yml) corre de lunes a viernes a las 22:30 UTC (después del cierre de EE.UU.), ejecuta `backend/update_data.py` y deja `prices.parquet` como artefacto `precios` de la corrida durante 7 días. No hace commits ni despliega nada.
