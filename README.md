@@ -96,7 +96,7 @@ Se desactiva con `BFA_ACTUALIZAR_PRECIOS=0`; conviene hacerlo si la API corre co
 
 ### Despliegue de la API en Render
 
-[`render.yaml`](render.yaml) describe el servicio (**New → Blueprint**, rama `motor-asset-allocation`). Para crearlo a mano como **Web Service**:
+[`render.yaml`](render.yaml) describe el servicio (**New → Blueprint**, rama `main`). Para crearlo a mano como **Web Service**:
 
 | Campo | Valor |
 |---|---|
@@ -109,7 +109,7 @@ Se desactiva con `BFA_ACTUALIZAR_PRECIOS=0`; conviene hacerlo si la API corre co
 
 El dominio `onrender.com` del servicio y la web de GitHub Pages ya quedan permitidos. Un dominio propio va en `BFA_ALLOWED_HOSTS`, y otros orígenes web en `BFA_CORS_ORIGINS`. Para que la web publicada use la API, poner su dirección en `URL_PRODUCCION` de [`src/data/api.js`](src/data/api.js) y desplegar desde `main`.
 
-En el plan gratuito de Render el disco es efímero: **la base de clientes se borra en cada despliegue, reinicio o suspensión**. El servicio se suspende tras 15 minutos sin tráfico y tarda alrededor de un minuto en volver. Para conservar los datos hace falta un plan con disco persistente (y `BFA_DB` apuntando a él) o una base externa.
+En el plan gratuito de Render el disco es efímero: **la base de clientes se borra en cada despliegue, reinicio o suspensión**. El servicio se suspende tras 15 minutos sin tráfico y tarda alrededor de un minuto en volver; la web espera hasta 75 s la respuesta al formulario. Para conservar los datos hace falta un plan con disco persistente (y `BFA_DB` apuntando a él) o una base externa.
 
 #### Workflow de GitHub (opcional)
 

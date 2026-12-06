@@ -1,10 +1,10 @@
-# Despliegue de backend/ en Render (New > Blueprint). Mientras no se fusione, usar la rama de abajo.
+# Despliegue de backend/ en Render (New > Blueprint).
 services:
   - type: web
     name: boutique-financial-api
     runtime: python
     plan: free
-    branch: motor-asset-allocation  # cambiar a main después de fusionar
+    branch: main
     rootDir: backend
     # Los precios se bajan al construir para que la API arranque con datos. Si Yahoo falla,
     # el despliegue sigue y la API los descarga sola al arrancar.

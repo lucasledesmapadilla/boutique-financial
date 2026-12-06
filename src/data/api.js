@@ -9,7 +9,7 @@ const esLocal = ['localhost', '127.0.0.1'].includes(window.location.hostname)
 
 export const API_BASE_URL = esLocal ? URL_LOCAL : URL_PRODUCCION
 
-const ESPERA_MAXIMA = 30000 // ms
+const ESPERA_MAXIMA = 75000 // ms: en el plan gratuito, Render tarda alrededor de un minuto en despertar
 const ESPERA_LISTADO = 90000 // el listado puede correr un backtest por cada combinación de restricciones
 
 async function pedir(ruta, { signal, espera = ESPERA_MAXIMA, ...opciones } = {}) {
