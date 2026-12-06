@@ -65,6 +65,24 @@ Fotos de [Unsplash](https://unsplash.com/), de uso libre bajo la [Licencia de Un
 
 ---
 
+## 📈 Motor cuantitativo (backend opcional)
+
+La carpeta [`backend/`](backend/) tiene un motor de *Asset Allocation* dinámico (filtro de tendencia, ponderación inversa a la volatilidad y *volatility targeting*) con backtest walk-forward, expuesto con **FastAPI + SQLite**. Con la API corriendo en local, la *Vista del Asesor* suma la asignación sugerida, el backtest y el listado de clientes. El sitio publicado funciona sin backend.
+
+Desde la raíz del proyecto (PowerShell, con Python 3.13):
+
+```powershell
+python -m venv backend\venv
+backend\venv\Scripts\python.exe -m pip install -r backend\requirements.txt
+backend\venv\Scripts\python.exe backend\update_data.py
+backend\venv\Scripts\python.exe -m pytest backend
+backend\venv\Scripts\python.exe backend\main.py
+```
+
+La API queda en `http://localhost:8000`; en otra terminal, `npm run dev` levanta la web. La URL para producción se configura en [`src/data/api.js`](src/data/api.js). `GET /api/submissions` no tiene autenticación: no publiques la API sin agregarla.
+
+---
+
 ## ⚠️ Aviso
 
 Este proyecto es una **demostración de portafolio** con fines ilustrativos. Todos los datos, textos, perfiles de equipo, métricas y simulaciones de envío/agenda son ficticios. El resultado del perfilador es orientativo y no constituye asesoramiento financiero ni recomendación de inversión.

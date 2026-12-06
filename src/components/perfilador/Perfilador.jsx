@@ -31,11 +31,16 @@ const TEXTOS = {
 }
 const PAUSA_AVANCE = 260 // ms: deja ver la opción marcada antes de pasar de pantalla
 
+// Identifica este cuestionario en el backend: corregir una respuesta actualiza el mismo registro.
+// Sin contexto seguro no hay randomUUID; en ese caso el id lo asigna el servidor.
+const nuevoId = () => crypto.randomUUID?.()
+
 /** Onboarding a pantalla completa. Paso 0: nombre · 1 a 7: preguntas · 8: resultado. */
 export default function Perfilador({ nombreInicial, onCerrar }) {
   const [nombre, setNombre] = useState(nombreInicial)
   const [paso, setPaso] = useState(nombreInicial ? 1 : 0)
   const [respuestas, setRespuestas] = useState([])
+  const [idEnvio, setIdEnvio] = useState(nuevoId)
   const dialogo = useRef(null)
   const contenido = useRef(null)
   const titulo = useRef(null)
@@ -76,6 +81,7 @@ export default function Perfilador({ nombreInicial, onCerrar }) {
 
   const reiniciar = () => {
     setRespuestas([])
+    setIdEnvio(nuevoId())
     irA(0)
   }
 
@@ -167,6 +173,7 @@ export default function Perfilador({ nombreInicial, onCerrar }) {
 
             {esResultado && (
               <Resultado
+                idEnvio={idEnvio}
                 nombre={nombre}
                 respuestas={respuestas}
                 tituloRef={titulo}

@@ -4,3 +4,8 @@ referencias/
 .claude/
 .env*
 *.log
+backend/venv/
+backend/data/
+backend/*.db
+__pycache__/
+.pytest_cache/

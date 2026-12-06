@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import { Check, Copy, Send } from 'lucide-react'
+import { API_BASE_URL } from '../../data/api.js'
 import { capitalElegido, formatoFechaHora, formatoPuntos, puntosClave, resumenEnTexto } from '../../data/ficha.js'
 import { PREGUNTAS } from '../../data/perfilador.js'
 import { tarjeta } from './estilos.js'
+import PanelMotor from './motor/PanelMotor.jsx'
 
 const TEXTOS = {
   es: {
@@ -148,6 +150,8 @@ export default function VistaAsesor(ficha) {
           ))}
         </ol>
       </div>
+
+      {API_BASE_URL && <PanelMotor motor={ficha.motor} idioma={idioma} />}
     </>
   )
 }

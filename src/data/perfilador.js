@@ -151,6 +151,15 @@ const TEXTOS_PERFILES = {
   },
 }
 
+/** Una porción de asignación con el nombre y los colores de su clase de activo. */
+export const armarActivo = (idioma, clave, nombreActivo, peso) => ({
+  clave,
+  peso,
+  nombre: NOMBRES_ACTIVO[idioma][nombreActivo],
+  color: COLOR[clave],
+  tinta: TINTA[clave],
+})
+
 const armarPerfiles = (idioma) =>
   BASE_PERFILES.map(({ id, min, max, asignacion }) => {
     const [nombre, explicacion] = TEXTOS_PERFILES[idioma][id]
@@ -160,13 +169,7 @@ const armarPerfiles = (idioma) =>
       max,
       nombre,
       explicacion,
-      asignacion: asignacion.map(([clave, nombreActivo, peso]) => ({
-        clave,
-        peso,
-        nombre: NOMBRES_ACTIVO[idioma][nombreActivo],
-        color: COLOR[clave],
-        tinta: TINTA[clave],
-      })),
+      asignacion: asignacion.map(([clave, nombreActivo, peso]) => armarActivo(idioma, clave, nombreActivo, peso)),
     }
   })
 
