@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 
 /**
  * Ejecuta `pedido(signal)` al montar y cada vez que cambia. `pedido` debe venir de useCallback;
- * con `null` no hace nada. Devuelve `{ estado: 'cargando' | 'ok' | 'error', datos, reintentar }`.
+ * con `null` no hace nada. Devuelve `{ estado: 'cargando' | 'ok' | 'error', datos, error, reintentar }`.
  */
 export function usePeticion(pedido) {
   const [intento, setIntento] = useState(0)
@@ -12,10 +12,10 @@ export function usePeticion(pedido) {
   useEffect(() => {
     if (!pedido) return
     const control = new AbortController()
-    setResultado((previo) => ({ ...previo, estado: 'cargando' }))
+    setResultado((previo) => ({ datos: previo.datos, estado: 'cargando' }))
     pedido(control.signal).then(
       (datos) => !control.signal.aborted && setResultado({ estado: 'ok', datos }),
-      () => !control.signal.aborted && setResultado({ estado: 'error', datos: null }),
+      (error) => !control.signal.aborted && setResultado({ estado: 'error', datos: null, error }),
     )
     return () => control.abort()
   }, [pedido, intento])

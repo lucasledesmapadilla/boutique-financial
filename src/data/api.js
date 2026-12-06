@@ -1,7 +1,7 @@
 // Backend del motor cuantitativo (backend/main.py).
 // Para producción, poner en URL_PRODUCCION la dirección pública de la API. Mientras esté vacía,
 // el sitio publicado funciona como demo estática: no llama a ningún servidor.
-// OJO: GET /api/submissions no tiene autenticación; agregarla antes de publicar la API.
+// GET /api/submissions exige la clave del asesor (header X-Advisor-Key): publicar la API solo con HTTPS.
 const URL_PRODUCCION = ''
 const URL_LOCAL = 'http://localhost:8000'
 
@@ -10,14 +10,15 @@ const esLocal = ['localhost', '127.0.0.1'].includes(window.location.hostname)
 export const API_BASE_URL = esLocal ? URL_LOCAL : URL_PRODUCCION
 
 const ESPERA_MAXIMA = 30000 // ms
+const ESPERA_LISTADO = 90000 // el listado puede correr un backtest por cada combinación de restricciones
 
-async function pedir(ruta, { signal, ...opciones } = {}) {
-  const limite = AbortSignal.timeout(ESPERA_MAXIMA)
+async function pedir(ruta, { signal, espera = ESPERA_MAXIMA, ...opciones } = {}) {
+  const limite = AbortSignal.timeout(espera)
   const respuesta = await fetch(`${API_BASE_URL}${ruta}`, {
     ...opciones,
     signal: signal ? AbortSignal.any([signal, limite]) : limite,
   })
-  if (!respuesta.ok) throw new Error(`HTTP ${respuesta.status}`)
+  if (!respuesta.ok) throw Object.assign(new Error(`HTTP ${respuesta.status}`), { status: respuesta.status })
   return respuesta.json()
 }
 
@@ -29,4 +30,5 @@ export const enviarPerfil = (datos, signal) =>
     signal,
   })
 
-export const listarClientes = (signal) => pedir('/api/submissions', { signal })
+export const listarClientes = (clave, signal) =>
+  pedir('/api/submissions', { headers: { 'X-Advisor-Key': clave }, signal, espera: ESPERA_LISTADO })

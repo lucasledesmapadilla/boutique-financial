@@ -1,9 +1,11 @@
-import { useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { ChevronDown } from 'lucide-react'
 import { listarClientes } from '../../../data/api.js'
 import { formatoFechaHora } from '../../../data/ficha.js'
 import { PERFILES, PREGUNTAS } from '../../../data/perfilador.js'
+import { guardarClave, leerClave } from './claveAsesor.js'
 import { fechaCorta } from './formatos.js'
+import FormularioClave from './FormularioClave.jsx'
 import InformeMotor from './InformeMotor.jsx'
 import { usePeticion } from './usePeticion.js'
 
@@ -86,20 +88,41 @@ function Cliente({ cliente, esActual, idioma }) {
 
 export default function ListadoClientes({ idActual, idioma }) {
   const t = TEXTOS[idioma]
-  const { estado, datos, reintentar } = usePeticion(listarClientes)
+  // Un objeto nuevo por cada ingreso: reintentar con la misma clave vuelve a consultar.
+  const [credencial, setCredencial] = useState(() => {
+    const guardada = leerClave()
+    return guardada ? { clave: guardada } : null
+  })
+  const pedido = useCallback((signal) => listarClientes(credencial.clave, signal), [credencial])
+  const { estado, datos, error, reintentar } = usePeticion(credencial ? pedido : null)
+  const rechazada = estado === 'error' && error?.status === 401
+  const pedirClave = !credencial || rechazada
+
+  useEffect(() => {
+    if (rechazada) guardarClave('')
+  }, [rechazada])
+
+  const ingresar = (clave) => {
+    guardarClave(clave)
+    // Un header solo admite ASCII visible; otra cosa no puede ser la clave.
+    setCredencial({ clave: /^[\x20-\x7e]+$/.test(clave) ? clave : '?' })
+  }
 
   return (
     <section className="mt-10">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h3 className={encabezado}>{t.titulo}</h3>
-        <button type="button" onClick={reintentar} className="text-[12.8px] font-bold uppercase tracking-[0.08em] hover:text-gold">
-          {t.actualizar}
-        </button>
+        {!pedirClave && (
+          <button type="button" onClick={reintentar} className="text-[12.8px] font-bold uppercase tracking-[0.08em] hover:text-gold">
+            {t.actualizar}
+          </button>
+        )}
       </div>
 
-      {estado === 'error' && <p role="alert" className={`mt-3 ${nota}`}>{t.error}</p>}
-      {estado === 'cargando' && !datos && <p role="status" className={`mt-3 ${nota}`}>{t.cargando}</p>}
-      {datos && (
+      {pedirClave && <FormularioClave rechazada={rechazada} onEnviar={ingresar} idioma={idioma} />}
+      {!pedirClave && estado === 'error' && <p role="alert" className={`mt-3 ${nota}`}>{t.error}</p>}
+      {!pedirClave && estado === 'cargando' && !datos && <p role="status" className={`mt-3 ${nota}`}>{t.cargando}</p>}
+      {!pedirClave && datos && (
         <>
           <p className={`mt-1 ${nota}`}>{t.mercado(t.regimenes[datos.regimen.regimen], fechaCorta(datos.fecha_datos, idioma))}</p>
           {datos.clientes.length === 0 && <p className={`mt-3 ${nota}`}>{t.vacio}</p>}

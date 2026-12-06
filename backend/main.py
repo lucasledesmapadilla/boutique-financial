@@ -1,28 +1,48 @@
 """API del perfilador: recibe el formulario, corre el motor y guarda todo en SQLite.
 
-Pensada para correr en local. GET /api/submissions no tiene autenticación y devuelve
-datos de todos los clientes: hay que agregarla antes de exponer la API a internet.
+Con el servidor en marcha, los precios se actualizan solos en segundo plano (actualizador.py);
+BFA_ACTUALIZAR_PRECIOS=0 lo desactiva.
+
+GET /api/submissions devuelve datos de todos los clientes y exige el header X-Advisor-Key,
+que se compara con la variable de entorno ADVISOR_API_KEY (ver .env.example). Si se expone
+la API a internet, usar HTTPS y una clave larga y aleatoria.
 """
 
 from __future__ import annotations
 
+import hmac
 import json
+import logging
 import os
 import sqlite3
+import threading
 import uuid
-from contextlib import contextmanager
+from contextlib import asynccontextmanager, contextmanager
 from datetime import datetime, timezone
-from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, Literal
 
 import pandas as pd
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, StringConstraints
 
 import quant_engine as qe
+from actualizador import Actualizador
+
+
+def cargar_env(ruta: Path) -> None:
+    """Lee líneas NOMBRE=valor de un .env. Lo que ya esté definido en el entorno manda."""
+    if not ruta.exists():
+        return
+    for linea in ruta.read_text(encoding="utf-8-sig").splitlines():
+        nombre, separador, valor = linea.strip().partition("=")
+        if separador and not nombre.startswith("#"):
+            os.environ.setdefault(nombre.strip(), valor.strip().strip("\"'"))
+
+
+cargar_env(Path(__file__).resolve().parent / ".env")
 
 RUTA_PRECIOS = qe.RUTA_PRECIOS
 RUTA_DB = Path(os.getenv("BFA_DB") or Path(__file__).resolve().parent / "clientes.db")
@@ -38,14 +58,39 @@ ORIGEN_LOCAL = r"https?://(localhost|127\.0\.0\.1)(:\d+)?"
 ORIGENES_EXTRA = _lista_env("BFA_CORS_ORIGINS")
 HOSTS_PERMITIDOS = ["localhost", "127.0.0.1", *_lista_env("BFA_ALLOWED_HOSTS")]
 
-app = FastAPI(title="Boutique Financial Advisory · Motor cuantitativo")
+log = logging.getLogger("uvicorn.error")
+
+
+@asynccontextmanager
+async def ciclo_de_vida(app: FastAPI):
+    app.state.actualizador = None
+    if os.getenv("BFA_ACTUALIZAR_PRECIOS", "1").strip() == "0":
+        yield
+        return
+    try:
+        fotos.refrescar()  # que el primer envío no pague la lectura inicial
+    except Exception as error:
+        log.warning("Todavía no hay precios para cargar: %s", getattr(error, "detail", error))
+    actualizador = Actualizador(RUTA_PRECIOS, lambda: fotos.refrescar(precalentar=True))
+    app.state.actualizador = actualizador
+    fotos.en_segundo_plano = True
+    actualizador.iniciar()
+    try:
+        yield
+    finally:
+        actualizador.detener()
+        fotos.en_segundo_plano = False
+        app.state.actualizador = None
+
+
+app = FastAPI(title="Boutique Financial Advisory · Motor cuantitativo", lifespan=ciclo_de_vida)
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=HOSTS_PERMITIDOS)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=ORIGENES_EXTRA,
     allow_origin_regex=ORIGEN_LOCAL,
     allow_methods=["GET", "POST"],
-    allow_headers=["Content-Type"],
+    allow_headers=["Content-Type", "X-Advisor-Key"],
 )
 
 
@@ -61,6 +106,28 @@ class Envio(BaseModel):
     ]
 
 
+# --- Quien abre la API en el navegador -----------------------------------------
+
+
+@app.get("/", include_in_schema=False)
+def inicio() -> dict:
+    foto = fotos.publicada
+    actualizador = getattr(app.state, "actualizador", None)
+    return {
+        "servicio": app.title,
+        "estado": "en línea",
+        "documentacion": "/docs",
+        "precios_al": foto.precios.index[-1].date().isoformat() if foto else None,
+        "actualizacion_automatica": actualizador is not None,
+        "fallo_la_ultima_descarga": bool(actualizador and actualizador.fallo_la_descarga),
+    }
+
+
+@app.get("/favicon.ico", include_in_schema=False)
+def favicon() -> Response:
+    return Response(status_code=204)
+
+
 # --- Motor, con caché ----------------------------------------------------------
 
 
@@ -69,11 +136,6 @@ def _version_precios() -> int:
         return RUTA_PRECIOS.stat().st_mtime_ns
     except FileNotFoundError:
         raise HTTPException(503, "Faltan los precios: correr backend/update_data.py") from None
-
-
-@lru_cache(maxsize=1)
-def _precios(ruta: Path, version: int) -> pd.DataFrame:
-    return qe.cargar_precios(ruta)
 
 
 def _series_semanales(series: dict) -> dict:
@@ -87,23 +149,78 @@ def _series_semanales(series: dict) -> dict:
     return {columna: puntos[columna].tolist() for columna in ("fechas", "equity", "drawdown")}
 
 
-@lru_cache(maxsize=128)
-def _backtest(ruta: Path, version: int, vol_target: float, max_equity: float, max_single: float) -> dict:
-    restricciones = {"vol_target": vol_target, "max_equity": max_equity, "max_single_asset": max_single}
-    resultado = qe.run_backtest(_precios(ruta, version), restricciones)
-    resultado["series"] = _series_semanales(resultado["series"])
-    return resultado
+class Foto:
+    """Los precios de una versión del archivo y todo lo que se calcula con ellos.
+
+    Cada pedido toma una sola foto, así nunca mezcla datos de dos versiones.
+    """
+
+    def __init__(self, ruta: Path, version: int):
+        self.ruta = ruta
+        self.version = version  # fecha de modificación leída antes que el contenido
+        self.precios = qe.cargar_precios(ruta)
+        # Lo común a todos los clientes (tendencias y covarianzas de cada mes): se calcula una vez.
+        self.mercado = qe.preparar_mercado(self.precios)
+        # Un backtest por combinación de límites; el formulario genera pocas.
+        self.backtests: dict[tuple[float, float, float], dict] = {}
+
+    def backtest(self, vol_target: float, max_equity: float, max_single: float) -> dict:
+        limites = (vol_target, max_equity, max_single)
+        if limites not in self.backtests:
+            restricciones = {"vol_target": vol_target, "max_equity": max_equity, "max_single_asset": max_single}
+            resultado = qe.run_backtest(self.precios, restricciones, mercado=self.mercado)
+            fechas = resultado["series"]["fechas"]
+            for referencia in resultado["benchmarks"].values():
+                semanal = _series_semanales({"fechas": fechas, **referencia["series"]})
+                del semanal["fechas"]  # comparten las de resultado["series"]
+                referencia["series"] = semanal
+            resultado["series"] = _series_semanales(resultado["series"])
+            self.backtests[limites] = resultado
+        return self.backtests[limites]
 
 
-def correr_motor(respuestas: list[int]) -> tuple[dict, dict]:
-    """Devuelve (restricciones, resultado) con los precios que haya hoy en disco."""
+class Fotos:
+    """La foto publicada, que es la que usan los pedidos."""
+
+    def __init__(self):
+        self.publicada: Foto | None = None
+        self.en_segundo_plano = False  # con el actualizador activo, los cambios los publica él
+        self._candado = threading.Lock()
+
+    def vigente(self) -> Foto:
+        foto = self.publicada
+        if foto is not None and foto.ruta == RUTA_PRECIOS:
+            if self.en_segundo_plano or foto.version == _version_precios():
+                return foto
+        return self.refrescar()
+
+    def refrescar(self, precalentar: bool = False) -> Foto:
+        """Publica el archivo que haya en disco, si cambió.
+
+        La foto nueva se arma entera aparte y reemplaza a la anterior en una sola asignación.
+        Con `precalentar`, antes se corren los backtests que la anterior ya tenía.
+        """
+        with self._candado:
+            version = _version_precios()
+            anterior = self.publicada
+            if anterior is not None and (anterior.ruta, anterior.version) == (RUTA_PRECIOS, version):
+                return anterior
+            nueva = Foto(RUTA_PRECIOS, version)
+            if precalentar and anterior is not None:
+                for limites in list(anterior.backtests):
+                    nueva.backtest(*limites)
+            self.publicada = nueva
+            return nueva
+
+
+fotos = Fotos()
+
+
+def correr_motor(respuestas: list[int], foto: Foto) -> tuple[dict, dict]:
+    """Devuelve (restricciones, resultado) con los precios de la foto."""
     restricciones = qe.map_form_to_constraints({"respuestas": respuestas})
-    resultado = _backtest(
-        RUTA_PRECIOS,
-        _version_precios(),
-        restricciones["vol_target"],
-        restricciones["max_equity"],
-        restricciones["max_single_asset"],
+    resultado = foto.backtest(
+        restricciones["vol_target"], restricciones["max_equity"], restricciones["max_single_asset"]
     )
     return restricciones, resultado
 
@@ -136,12 +253,23 @@ def base_de_datos():
         conexion.close()
 
 
+# --- Acceso del asesor ---------------------------------------------------------
+
+
+def exigir_asesor(x_advisor_key: Annotated[str | None, Header()] = None) -> None:
+    esperada = os.getenv("ADVISOR_API_KEY", "").strip()
+    if not esperada:  # sin clave configurada no se abre: se rechaza todo
+        raise HTTPException(503, "Falta configurar ADVISOR_API_KEY (ver backend/.env.example)")
+    if x_advisor_key is None or not hmac.compare_digest(x_advisor_key.encode(), esperada.encode()):
+        raise HTTPException(401, "Clave de asesor ausente o incorrecta")
+
+
 # --- Endpoints -----------------------------------------------------------------
 
 
 @app.post("/api/submit")
 def submit(envio: Envio) -> dict:
-    restricciones, resultado = correr_motor(envio.respuestas)
+    restricciones, resultado = correr_motor(envio.respuestas, fotos.vigente())
     identificador = str(envio.id or uuid.uuid4())
     ahora = datetime.now(timezone.utc).isoformat(timespec="seconds")
 
@@ -180,7 +308,7 @@ def submit(envio: Envio) -> dict:
     }
 
 
-@app.get("/api/submissions")
+@app.get("/api/submissions", dependencies=[Depends(exigir_asesor)])
 def submissions(limite: Annotated[int, Query(ge=1, le=200)] = 50) -> dict:
     """Clientes más recientes primero. Régimen, pesos y backtest se calculan con los precios actuales."""
     with base_de_datos() as db:
@@ -191,11 +319,12 @@ def submissions(limite: Annotated[int, Query(ge=1, le=200)] = 50) -> dict:
             (limite,),
         ).fetchall()
 
-    precios = _precios(RUTA_PRECIOS, _version_precios())
+    foto = fotos.vigente()
+    precios = foto.precios
     clientes = []
     for fila in filas:
         respuestas = json.loads(fila["respuestas"])
-        restricciones, resultado = correr_motor(respuestas)
+        restricciones, resultado = correr_motor(respuestas, foto)
         clientes.append({**dict(fila), "respuestas": respuestas, "restricciones": restricciones, "resultado": resultado})
 
     return {

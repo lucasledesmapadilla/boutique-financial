@@ -53,3 +53,31 @@
     @apply inline-flex items-center justify-center rounded-[2px] border border-white/80 text-[12.8px] font-bold uppercase tracking-[0.1em] text-white transition hover:border-gold hover:text-gold;
   }
 }
+
+/* Propuesta en PDF: solo existe en el papel (ver motor/BotonPropuesta.jsx). */
+.propuesta-impresion {
+  display: none;
+}
+
+@media print {
+  @page {
+    size: A4;
+    margin: 10mm 12mm;
+  }
+  /* Solo mientras hay una propuesta montada; imprimir el resto del sitio no cambia. */
+  html:has(.propuesta-impresion) {
+    /* el perfilador bloquea el scroll con un estilo en línea, que cortaría la segunda hoja */
+    overflow: visible !important;
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+  html:has(.propuesta-impresion) body {
+    background: #fff;
+  }
+  body:has(> .propuesta-impresion) > :not(.propuesta-impresion) {
+    display: none !important;
+  }
+  .propuesta-impresion {
+    display: block;
+  }
+}

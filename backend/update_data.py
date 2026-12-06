@@ -1,13 +1,17 @@
 """Descarga precios diarios ajustados (retorno total) y los guarda en data/prices.parquet.
 
+Uso: python update_data.py [archivo de destino]
+
 Cada ETF conserva su fecha real de inicio: antes de cotizar la columna queda vacía,
 sin rellenar hacia atrás ni empalmar índices sustitutos.
 """
 
 from __future__ import annotations
 
+import os
 import sys
 import time
+from pathlib import Path
 
 import pandas as pd
 import yfinance as yf
@@ -43,7 +47,19 @@ def sin_rueda_en_curso(precios: pd.DataFrame) -> pd.DataFrame:
     return precios[precios.index < ahora.tz_localize(None).normalize()]
 
 
-def main() -> int:
+def reemplazar(origen: Path, destino: Path, intentos: int = 20, espera: float = 0.5) -> None:
+    """Reemplazo atómico. En Windows falla mientras otro proceso tiene abierto el destino: se reintenta."""
+    for intento in range(1, intentos + 1):
+        try:
+            origen.replace(destino)
+            return
+        except PermissionError:
+            if intento == intentos:
+                raise
+            time.sleep(espera)
+
+
+def main(destino: Path = RUTA_PRECIOS) -> int:
     series = []
     for ticker in UNIVERSO:
         serie = descargar(ticker)
@@ -59,13 +75,16 @@ def main() -> int:
     if atrasados:
         raise RuntimeError(f"Sin dato en la última rueda: {', '.join(atrasados)}. No se guardó nada.")
 
-    RUTA_PRECIOS.parent.mkdir(parents=True, exist_ok=True)
-    temporal = RUTA_PRECIOS.with_suffix(".tmp")
-    precios.to_parquet(temporal)
-    temporal.replace(RUTA_PRECIOS)  # reemplazo atómico: nunca queda un archivo a medias
-    print(f"\nGuardado {RUTA_PRECIOS} ({len(precios)} ruedas, hasta {precios.index[-1].date()})")
+    destino.parent.mkdir(parents=True, exist_ok=True)
+    temporal = destino.with_suffix(f".{os.getpid()}.tmp")  # dos descargas a la vez no se pisan
+    try:
+        precios.to_parquet(temporal)
+        reemplazar(temporal, destino)  # nunca queda un archivo a medias
+    finally:
+        temporal.unlink(missing_ok=True)
+    print(f"\nGuardado {destino} ({len(precios)} ruedas, hasta {precios.index[-1].date()})")
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(Path(sys.argv[1]) if len(sys.argv) > 1 else RUTA_PRECIOS))

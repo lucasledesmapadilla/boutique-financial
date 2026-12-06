@@ -2,7 +2,9 @@ node_modules
 dist
 referencias/
 .claude/
+.env
 .env*
+!.env.example
 *.log
 backend/venv/
 backend/data/

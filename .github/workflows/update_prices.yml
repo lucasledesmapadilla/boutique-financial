@@ -1,0 +1,42 @@
+name: Actualizar precios
+
+on:
+  schedule:
+    # Lunes a viernes a las 22:30 UTC, después del cierre de Nueva York (17:30 o 18:30 locales).
+    - cron: '30 22 * * 1-5'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: precios
+  cancel-in-progress: false
+
+jobs:
+  actualizar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+
+      # Solo lo que usa la descarga, con las mismas versiones que backend/requirements.txt
+      - name: Instalar dependencias mínimas
+        run: |
+          grep -E '^(numpy|pandas|pyarrow|yfinance)==' backend/requirements.txt > requisitos-precios.txt
+          pip install -r requisitos-precios.txt
+
+      # Si un ticker falla o queda atrasado, el script corta con error y no publica nada.
+      - name: Descargar precios
+        run: python backend/update_data.py
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: precios
+          path: backend/data/prices.parquet
+          if-no-files-found: error
+          retention-days: 7

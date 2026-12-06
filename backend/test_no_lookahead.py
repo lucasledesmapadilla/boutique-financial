@@ -14,19 +14,23 @@ RESTRICCIONES = {
 }
 
 
+# Rueda hasta la que cada uno no cotiza todavía, como en la realidad no nacieron todos juntos.
+NACIMIENTOS = {"EEM": 300, "GLD": 600, "HYG": 900, "EMB": 1100}
+
+
 def precios_sinteticos() -> pd.DataFrame:
-    """Caminatas aleatorias con semilla fija; GLD y EEM empiezan más tarde, como en la realidad."""
+    """Caminatas aleatorias con semilla fija; algunos activos empiezan más tarde."""
     fechas = pd.bdate_range("2005-01-03", periods=1800)
     rng = np.random.default_rng(7)
     mercado = rng.normal(0.0, 0.007, len(fechas))
     columnas = {}
     for i, ticker in enumerate(qe.UNIVERSO):
         escala = 0.05 if ticker == qe.REFUGIO else 1.0
-        retornos = escala * (0.0003 + mercado * (0.3 + 0.1 * i) + rng.normal(0.0, 0.006, len(fechas)))
+        retornos = escala * (0.0003 + mercado * (0.3 + 0.1 * (i % 8)) + rng.normal(0.0, 0.006, len(fechas)))
         columnas[ticker] = 100.0 * np.cumprod(1.0 + retornos)
     precios = pd.DataFrame(columnas, index=fechas)
-    precios.loc[: fechas[300], "EEM"] = np.nan
-    precios.loc[: fechas[600], "GLD"] = np.nan
+    for ticker, rueda in NACIMIENTOS.items():
+        precios.loc[: fechas[rueda], ticker] = np.nan
     return precios
 
 
@@ -37,6 +41,18 @@ def precios(request) -> pd.DataFrame:
     if not qe.RUTA_PRECIOS.exists():
         pytest.skip("Sin data/prices.parquet: correr update_data.py")
     return qe.cargar_precios()
+
+
+CLAVES_CAUSALES = ["pesos_señal", "pesos_previos", "pesos_ejecutados", "retornos", "turnover", "equity", "drawdown"]
+
+
+def assert_mismo_pasado(original, alterado, T):
+    for clave in CLAVES_CAUSALES:
+        antes = original[clave].loc[:T]
+        despues = alterado[clave].loc[:T]
+        assert len(antes) > 0, clave
+        assert antes.index.equals(despues.index), clave
+        assert np.array_equal(antes.to_numpy(), despues.to_numpy()), clave
 
 
 @pytest.mark.parametrize("perfil", RESTRICCIONES)
@@ -62,16 +78,29 @@ def test_alterar_el_futuro_no_cambia_el_pasado(precios, perfil, posicion, en_reb
     if en_rebalanceo:
         pd.testing.assert_series_equal(alterado["pesos_señal"].loc[T], pesos_t, check_exact=True, check_names=False)
 
-    # Todas las señales, retornos, costos y curva hasta T
-    for clave in ["pesos_señal", "retornos", "turnover", "equity", "drawdown"]:
-        antes = original[clave].loc[:T]
-        despues = alterado[clave].loc[:T]
-        assert len(antes) > 0, clave
-        assert antes.index.equals(despues.index), clave
-        assert np.array_equal(antes.to_numpy(), despues.to_numpy()), clave
+    # Todas las señales, operaciones, retornos, costos y curva hasta T
+    assert_mismo_pasado(original, alterado, T)
+
+    # La primera operación posterior a la señal de T usa solo la cartera derivada hasta T:
+    # aunque desde T+1 cambien todos los precios, la banda decide exactamente lo mismo.
+    if en_rebalanceo:
+        siguiente = precios.index[precios.index.get_loc(T) + 1]
+        for clave in ["pesos_ejecutados", "turnover"]:
+            assert np.array_equal(original[clave].loc[siguiente], alterado[clave].loc[siguiente]), clave
+
+    # Los benchmarks tampoco miran hacia adelante
+    for pesos in qe.BENCHMARKS.values():
+        assert_mismo_pasado_benchmark(precios, alterados, pesos, original, alterado, T)
 
     # Control: la alteración sí se nota después de T (si no, el test no probaría nada)
     assert not np.array_equal(original["retornos"].loc[T:].to_numpy(), alterado["retornos"].loc[T:].to_numpy())
+
+
+def assert_mismo_pasado_benchmark(precios, alterados, pesos, original, alterado, T):
+    antes = qe.simular_benchmark(precios, pesos, original["turnover"].index)
+    despues = qe.simular_benchmark(alterados, pesos, alterado["turnover"].index)
+    for clave in ["retornos", "turnover", "equity", "drawdown"]:
+        assert np.array_equal(antes[clave].loc[:T].to_numpy(), despues[clave].loc[:T].to_numpy()), clave
 
 
 def test_cortar_la_historia_en_T_da_el_mismo_pasado(precios):
@@ -79,8 +108,9 @@ def test_cortar_la_historia_en_T_da_el_mismo_pasado(precios):
     completo = qe.simular_walk_forward(precios, RESTRICCIONES["agresivo"])
     cortado = qe.simular_walk_forward(precios.loc[:T], RESTRICCIONES["agresivo"])
     assert np.array_equal(cortado["retornos"].to_numpy(), completo["retornos"].loc[:T].to_numpy())
-    señales = cortado["pesos_señal"]
-    pd.testing.assert_frame_equal(señales, completo["pesos_señal"].loc[señales.index], check_exact=True)
+    for clave in ["pesos_señal", "pesos_ejecutados"]:
+        filas = cortado[clave]
+        pd.testing.assert_frame_equal(filas, completo[clave].loc[filas.index], check_exact=True)
 
 
 def test_la_señal_rige_recien_en_la_rueda_siguiente(precios):
@@ -109,11 +139,300 @@ def test_los_pesos_respetan_las_restricciones(precios, perfil):
             assert precios[ticker].loc[: con_peso[0]].count() >= qe.VENTANA_TENDENCIA
 
 
+# --- Banda de no-operación ---------------------------------------------------
+
+
+@pytest.mark.parametrize("perfil", RESTRICCIONES)
+def test_lo_operado_respeta_banda_topes_y_volatilidad(precios, perfil):
+    restricciones = RESTRICCIONES[perfil]
+    simulacion = qe.simular_walk_forward(precios, restricciones)
+    señales, ejecutados = simulacion["pesos_señal"], simulacion["pesos_ejecutados"]
+    tolerancia = 1e-9
+    assert np.allclose(ejecutados.sum(axis=1), 1.0)
+    assert (ejecutados >= -tolerancia).all().all()
+    assert (ejecutados[qe.ACTIVOS_RIESGO] <= restricciones["max_single_asset"] + tolerancia).all().all()
+    assert (ejecutados[qe.RENTA_VARIABLE].sum(axis=1) <= restricciones["max_equity"] + tolerancia).all()
+
+    for fecha, pesos in ejecutados.iterrows():
+        t = precios.index[precios.index.get_loc(fecha) - 1]  # fecha de la señal
+        objetivo = señales.loc[t]
+        # Nunca queda en cartera algo que la señal sacó
+        assert (pesos[qe.ACTIVOS_RIESGO][objetivo[qe.ACTIVOS_RIESGO] == 0] == 0).all(), fecha
+        en_cartera = [a for a in qe.ACTIVOS_RIESGO if pesos[a] > 0]
+        if en_cartera:
+            cov = qe._covarianza(qe._ventana_tendencia(precios.loc[:t]), en_cartera)
+            assert qe._volatilidad_ex_ante(pesos, cov) <= restricciones["vol_target"] + tolerancia, fecha
+
+
+@pytest.mark.parametrize("perfil", [nombre for _, nombre, *_ in qe.PERFILES])
+def test_la_banda_se_cumple_en_cada_rebalanceo(precios, perfil):
+    """Lo operado es k × (lo que ya había, si el cambio era chico y ningún tope obligó; si no, el objetivo).
+
+    k <= 1 es el único recorte proporcional permitido: el del volatility targeting.
+    """
+    restricciones = next(
+        {"vol_target": vol, "max_equity": equity, "max_single_asset": single}
+        for _, nombre, vol, equity, single in qe.PERFILES
+        if nombre == perfil
+    )
+    simulacion = qe.simular_walk_forward(precios, restricciones)
+    columnas = qe.ACTIVOS_RIESGO
+    mantenidos = 0
+    for fecha, operado in simulacion["pesos_ejecutados"].iloc[1:].iterrows():
+        t = precios.index[precios.index.get_loc(fecha) - 1]
+        objetivo = simulacion["pesos_señal"].loc[t, columnas].to_numpy()
+        previo = simulacion["pesos_previos"].loc[fecha, columnas].to_numpy()
+        operado = operado[columnas].to_numpy()
+        chico = (np.abs(objetivo - previo) < qe.BANDA_NO_OPERACION) & (objetivo > 0) & (previo > 0)
+        assert (operado[objetivo == 0] == 0).all(), fecha
+        if not (objetivo > 0).any():
+            continue
+        i = np.flatnonzero(objetivo > 0)[0]
+        candidatos = [1.0, operado[i] / objetivo[i]] + ([operado[i] / previo[i]] if chico[i] else [])
+        explica = [
+            k
+            for k in candidatos
+            if k <= 1 + 1e-9
+            and np.all(np.isclose(operado, k * objetivo, atol=1e-10) | (chico & np.isclose(operado, k * previo, atol=1e-10)))
+        ]
+        assert explica, fecha
+        mantenidos += int((chico & np.isclose(operado, max(explica) * previo, atol=1e-10)).sum())
+    assert mantenidos > 0
+
+
+def test_la_banda_reduce_la_rotacion(precios):
+    """No está garantizado perfil por perfil (el camino de la cartera cambia): se mide sobre los tres juntos."""
+    mercado = qe.preparar_mercado(precios)
+    total_sin = total_con = 0.0
+    for _, _, vol, equity, single in qe.PERFILES:
+        restricciones = {"vol_target": vol, "max_equity": equity, "max_single_asset": single}
+        sin_banda = qe.simular_walk_forward(precios, restricciones, banda=0, mercado=mercado)
+        con_banda = qe.simular_walk_forward(precios, restricciones, mercado=mercado)
+        pd.testing.assert_frame_equal(sin_banda["pesos_señal"], con_banda["pesos_señal"], check_exact=True)
+        total_sin += sin_banda["turnover"].sum()
+        total_con += con_banda["turnover"].sum()
+    assert total_con < total_sin
+    # banda=0 es exactamente la estrategia de siempre: se opera el objetivo
+    assert np.array_equal(sin_banda["pesos_ejecutados"].to_numpy(), sin_banda["pesos_señal"].to_numpy()[: len(sin_banda["pesos_ejecutados"])])
+    with pytest.raises(ValueError):
+        qe.simular_walk_forward(precios, restricciones, banda=-0.01)
+
+
+def cartera(**pesos) -> pd.Series:
+    serie = pd.Series(pesos, dtype=float).reindex(qe.UNIVERSO, fill_value=0.0)
+    serie[qe.REFUGIO] = 1.0 - serie[qe.ACTIVOS_RIESGO].sum()
+    return serie
+
+
+SIN_TOPES = {"vol_target": 10.0, "max_equity": 1.0, "max_single_asset": 1.0}
+
+
+def aplicar(objetivo, actuales, **restricciones):
+    return qe.aplicar_banda(objetivo, actuales, precios_sinteticos(), {**SIN_TOPES, **restricciones})
+
+
+def test_banda_mantiene_cambios_chicos_y_ejecuta_los_grandes():
+    pesos = aplicar(cartera(SPY=0.30, TLT=0.30, GLD=0.10), cartera(SPY=0.33, TLT=0.20, GLD=0.06))
+    assert pesos["SPY"] == 0.33  # diferencia de 3 puntos: no se opera
+    assert pesos["TLT"] == 0.30  # 10 puntos: se opera
+    assert pesos["GLD"] == 0.06
+    assert pesos["SHY"] == pytest.approx(1 - 0.33 - 0.30 - 0.06)
+
+
+def test_las_entradas_se_ejecutan_aunque_sean_chicas():
+    pesos = aplicar(cartera(SPY=0.30, EEM=0.02), cartera(SPY=0.30))
+    assert pesos["EEM"] == 0.02
+
+
+def test_las_salidas_se_ejecutan_aunque_sean_chicas():
+    pesos = aplicar(cartera(SPY=0.30), cartera(SPY=0.30, EEM=0.02))
+    assert pesos["EEM"] == 0.0
+
+
+@pytest.mark.parametrize(
+    "objetivo, actuales, restricciones",
+    [
+        (cartera(SPY=0.40), cartera(SPY=0.43), {"max_single_asset": 0.40}),
+        (cartera(SPY=0.30, QQQ=0.25), cartera(SPY=0.34, QQQ=0.24), {"max_equity": 0.55}),
+        (cartera(SPY=0.50, TLT=0.40, GLD=0.10), cartera(SPY=0.54, TLT=0.43), {}),
+    ],
+    ids=["tope_por_activo", "tope_renta_variable", "suma_mayor_a_uno"],
+)
+def test_los_topes_mandan_sobre_la_banda(objetivo, actuales, restricciones):
+    pesos = aplicar(objetivo, actuales, **restricciones)
+    assert pesos.sum() == pytest.approx(1.0)
+    assert pesos["SHY"] >= 0
+    assert pesos[qe.ACTIVOS_RIESGO].max() <= restricciones.get("max_single_asset", 1.0) + 1e-9
+    assert pesos[qe.RENTA_VARIABLE].sum() <= restricciones.get("max_equity", 1.0) + 1e-9
+    assert pesos["SPY"] == objetivo["SPY"]  # el mayor excedente vuelve al objetivo
+
+
+def test_si_lo_mantenido_pasa_la_volatilidad_objetivo_se_reduce():
+    historia = precios_sinteticos()
+    actuales = cartera(SPY=0.32, QQQ=0.32)
+    cov = qe._covarianza(qe._ventana_tendencia(historia), ["SPY", "QQQ"])
+    vol_target = qe._volatilidad_ex_ante(cartera(SPY=0.30, QQQ=0.30), cov)
+    pesos = aplicar(cartera(SPY=0.30, QQQ=0.30), actuales, vol_target=vol_target)
+    assert qe._volatilidad_ex_ante(pesos, cov) == pytest.approx(vol_target)
+    assert pesos["SPY"] == pytest.approx(pesos["QQQ"])
+    assert pesos.sum() == pytest.approx(1.0)
+
+
+# --- Universo y fechas de inicio ---------------------------------------------
+
+
+def test_universo_multiactivo():
+    assert len(qe.UNIVERSO) == len(set(qe.UNIVERSO)) == 24
+    por_clase = pd.Series(qe.CLASES).value_counts().to_dict()
+    assert por_clase == {"renta_variable": 12, "renta_fija": 7, "cobertura": 4, "liquidez": 1}
+    assert [t for t, c in qe.CLASES.items() if c == "liquidez"] == [qe.REFUGIO] == ["SHY"]
+    assert {t for pesos in qe.BENCHMARKS.values() for t in pesos} <= set(qe.UNIVERSO)
+
+
+def con_activo_nuevo(hueco: bool = False):
+    """HYG nace en la rueda 901 y sube sin pausa: apenas exista para el motor, lo va a querer."""
+    precios = precios_sinteticos()
+    nacimiento = NACIMIENTOS["HYG"] + 1
+    ruedas = len(precios) - nacimiento
+    paso = 0.0005 + 0.001 * (np.arange(ruedas) % 2)
+    precios.iloc[nacimiento:, precios.columns.get_loc("HYG")] = 100.0 * np.cumprod(1.0 + paso)
+    if hueco:
+        precios.iloc[nacimiento + 50, precios.columns.get_loc("HYG")] = np.nan
+    return precios, nacimiento
+
+
+def test_un_activo_no_existe_antes_de_sus_200_ruedas():
+    precios, nacimiento = con_activo_nuevo()
+    sin_el = precios.assign(HYG=np.nan)
+    antes = precios.index[nacimiento + 198]  # 199 precios publicados
+    justo = precios.index[nacimiento + 199]  # 200
+    restricciones = RESTRICCIONES["agresivo"]
+
+    # Hasta la rueda 199 el motor decide exactamente lo mismo que si HYG no existiera
+    historia = precios.loc[:antes]
+    assert historia["HYG"].count() == 199
+    pd.testing.assert_series_equal(
+        qe.calcular_pesos_adaptativos(historia, restricciones),
+        qe.calcular_pesos_adaptativos(sin_el.loc[:antes], restricciones),
+        check_exact=True,
+    )
+    assert qe.resumen_regimen(historia) == qe.resumen_regimen(sin_el.loc[:antes])
+
+    assert qe.calcular_pesos_adaptativos(precios.loc[:justo], restricciones)["HYG"] > 0
+    assert "HYG" in qe.resumen_regimen(precios.loc[:justo])["activos_en_tendencia"]
+
+    # En el walk-forward: ninguna señal anterior lo tiene, el pasado no se rellena
+    # y el backtest no se recorta a su fecha de nacimiento
+    completo = qe.simular_walk_forward(precios, restricciones)
+    señales = completo["pesos_señal"]
+    assert (señales.loc[:antes, "HYG"] == 0).all()
+    assert (señales.loc[justo:, "HYG"] > 0).any()
+    assert señales.index[0] < precios.index[nacimiento]
+    pd.testing.assert_frame_equal(
+        señales.loc[:antes], qe.simular_walk_forward(sin_el, restricciones)["pesos_señal"].loc[:antes], check_exact=True
+    )
+
+
+def test_un_hueco_completado_no_cuenta_como_rueda_de_historia():
+    precios, nacimiento = con_activo_nuevo(hueco=True)
+    restricciones = RESTRICCIONES["agresivo"]
+    assert qe.calcular_pesos_adaptativos(precios.iloc[: nacimiento + 200], restricciones)["HYG"] == 0
+    assert qe.calcular_pesos_adaptativos(precios.iloc[: nacimiento + 201], restricciones)["HYG"] > 0
+
+
+def test_con_precios_reales_nadie_entra_antes_de_tiempo():
+    if not qe.RUTA_PRECIOS.exists():
+        pytest.skip("Sin data/prices.parquet: correr update_data.py")
+    precios = qe.cargar_precios()
+    simulacion = qe.simular_walk_forward(precios, RESTRICCIONES["agresivo"])
+    inicio = simulacion["pesos_señal"].index[0]
+    nacidos_despues = 0
+    for ticker in qe.ACTIVOS_RIESGO:
+        publicados = precios[ticker].dropna().index
+        habil = publicados[qe.VENTANA_TENDENCIA - 1]  # primera fecha con 200 precios
+        assert (simulacion["pesos_señal"].loc[simulacion["pesos_señal"].index < habil, ticker] == 0).all(), ticker
+        nacidos_despues += publicados[0] > inicio
+    assert nacidos_despues >= 5  # el backtest arranca antes de que existan varios de ellos
+    assert inicio < pd.Timestamp("2004-01-01")
+
+
+def test_el_mercado_precalculado_no_cambia_el_resultado(precios):
+    mercado = qe.preparar_mercado(precios)
+    for restricciones in RESTRICCIONES.values():
+        assert qe.run_backtest(precios, restricciones, mercado=mercado) == qe.run_backtest(precios, restricciones)
+
+
+# --- Benchmarks y stress test ------------------------------------------------
+
+
+def test_benchmarks_sobre_las_mismas_fechas(precios):
+    resultado = qe.run_backtest(precios, RESTRICCIONES["agresivo"])
+    puntos = len(resultado["series"]["fechas"])
+    assert set(resultado["benchmarks"]) == {"60_40", "spy"}
+    for referencia in resultado["benchmarks"].values():
+        assert len(referencia["series"]["equity"]) == len(referencia["series"]["drawdown"]) == puntos
+        assert referencia["series"]["equity"][0] == 100.0
+        assert {"cagr", "volatilidad", "sharpe", "max_drawdown"} <= set(referencia["metricas"])
+
+    # 100% SPY: se compra una vez, paga 10 bps y desde ahí replica el retorno total
+    simulacion = qe.simular_walk_forward(precios, RESTRICCIONES["agresivo"])
+    spy = qe.simular_benchmark(precios, qe.BENCHMARKS["spy"], simulacion["turnover"].index)
+    assert spy["equity"].index.equals(simulacion["equity"].index)
+    tramo = precios["SPY"].loc[spy["equity"].index]
+    assert spy["equity"].iloc[-1] == pytest.approx(100 * 0.999 * tramo.iloc[-1] / tramo.iloc[0])
+    assert spy["turnover"].iloc[0] == pytest.approx(1.0)
+    assert spy["turnover"].iloc[1:].max() == pytest.approx(0.0, abs=1e-12)
+
+
+def test_el_60_40_rebalancea_cada_mes_con_costo(precios):
+    fechas = qe.simular_walk_forward(precios, RESTRICCIONES["agresivo"])["turnover"].index
+    con_costo = qe.simular_benchmark(precios, qe.BENCHMARKS["60_40"], fechas)
+    sin_costo = qe.simular_benchmark(precios, qe.BENCHMARKS["60_40"], fechas, costo_bps=0)
+    assert con_costo["turnover"].index.equals(fechas)
+    assert (con_costo["pesos_ejecutados"]["SPY"] == 0.6).all()
+    assert (con_costo["pesos_ejecutados"]["IEF"] == 0.4).all()
+    primera = fechas[0]
+    retornos = precios[["SPY", "IEF"]].pct_change(fill_method=None).loc[primera]
+    assert sin_costo["retornos"].iloc[0] == pytest.approx(0.6 * retornos["SPY"] + 0.4 * retornos["IEF"])
+    assert con_costo["retornos"].iloc[0] == pytest.approx(0.999 * (1 + sin_costo["retornos"].iloc[0]) - 1)
+    assert con_costo["equity"].iloc[-1] < sin_costo["equity"].iloc[-1]
+
+
+def test_stress_test_calculado_a_mano():
+    fechas = pd.to_datetime(["2020-01-30", "2020-01-31", "2020-02-14", "2020-03-16", "2020-03-31", "2020-04-30"])
+    equity = pd.Series([90.0, 100.0, 110.0, 77.0, 88.0, 120.0], index=fechas)
+    resultado = qe.calcular_stress_tests({"estrategia": {"equity": equity}})
+    assert [r["id"] for r in resultado] == ["covid_2020"]  # los otros episodios no están cubiertos
+    covid = resultado[0]
+    assert (covid["inicio"], covid["fin"]) == ("2020-01-31", "2020-03-31")
+    assert covid["estrategia"]["retorno"] == pytest.approx(-0.12)
+    assert covid["estrategia"]["max_drawdown"] == pytest.approx(-0.30)
+    # Una ventana cubierta a medias no se informa
+    assert qe.calcular_stress_tests({"estrategia": {"equity": equity.loc[:"2020-03-16"]}}) == []
+    assert qe.calcular_stress_tests({"estrategia": {"equity": equity.loc["2020-02-14":]}}) == []
+
+
+def test_stress_tests_del_backtest(precios):
+    resultado = qe.run_backtest(precios, RESTRICCIONES["conservador"])
+    episodios = {r["id"] for r in resultado["stress_tests"]}
+    assert "crisis_2008" in episodios
+    if resultado["periodo"]["fin"] >= "2022-10-31":
+        assert episodios == set(qe.CRISIS)
+    for episodio in resultado["stress_tests"]:
+        for nombre in ["estrategia", "60_40", "spy"]:
+            assert -1 < episodio[nombre]["max_drawdown"] <= 0
+            assert episodio[nombre]["retorno"] >= episodio[nombre]["max_drawdown"] - 1e-12
+
+
+# --- Salida y formulario -----------------------------------------------------
+
+
 def test_el_resultado_es_serializable(precios):
     resultado = qe.run_backtest(precios, RESTRICCIONES["conservador"])
     json.dumps(resultado, allow_nan=False)
     assert resultado["series"]["equity"][0] == 100.0
     assert sum(resultado["pesos_hoy"].values()) == pytest.approx(1.0)
+    assert list(resultado["clases"]) == list(resultado["pesos_hoy"]) == qe.UNIVERSO
 
 
 def test_mapeo_del_formulario():

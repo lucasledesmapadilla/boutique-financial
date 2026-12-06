@@ -67,19 +67,50 @@ Fotos de [Unsplash](https://unsplash.com/), de uso libre bajo la [Licencia de Un
 
 ## 📈 Motor cuantitativo (backend opcional)
 
-La carpeta [`backend/`](backend/) tiene un motor de *Asset Allocation* dinámico (filtro de tendencia, ponderación inversa a la volatilidad y *volatility targeting*) con backtest walk-forward, expuesto con **FastAPI + SQLite**. Con la API corriendo en local, la *Vista del Asesor* suma la asignación sugerida, el backtest y el listado de clientes. El sitio publicado funciona sin backend.
+La carpeta [`backend/`](backend/) tiene un motor de *Asset Allocation* dinámico (filtro de tendencia, ponderación inversa a la volatilidad y *volatility targeting*) con backtest walk-forward, expuesto con **FastAPI + SQLite**. Evalúa 24 ETFs de renta variable, renta fija, activos alternativos y liquidez (`SHY` como único refugio); cada uno entra recién cuando junta 200 ruedas de historia propia, sin rellenar hacia atrás. El rebalanceo es mensual, con una banda de no-operación de 5 puntos de peso para las posiciones abiertas (entradas y salidas se ejecutan siempre), y se compara contra un 60/40 (SPY/IEF) y contra el SPY, incluido un stress test en las crisis de 2008, 2020 y 2022. Con la API corriendo en local, la *Vista del Asesor* suma la asignación sugerida, los gráficos contra el 60/40, la propuesta en PDF y el listado de clientes (protegido con clave). El sitio publicado funciona sin backend.
 
 Desde la raíz del proyecto (PowerShell, con Python 3.13):
 
 ```powershell
 python -m venv backend\venv
 backend\venv\Scripts\python.exe -m pip install -r backend\requirements.txt
+Copy-Item backend\.env.example backend\.env
 backend\venv\Scripts\python.exe backend\update_data.py
 backend\venv\Scripts\python.exe -m pytest backend
 backend\venv\Scripts\python.exe backend\main.py
 ```
 
-La API queda en `http://localhost:8000`; en otra terminal, `npm run dev` levanta la web. La URL para producción se configura en [`src/data/api.js`](src/data/api.js). `GET /api/submissions` no tiene autenticación: no publiques la API sin agregarla.
+La API queda en `http://localhost:8000`; en otra terminal, `npm run dev` levanta la web. La URL para producción se configura en [`src/data/api.js`](src/data/api.js).
+
+### Clave del asesor
+
+`GET /api/submissions` exige el header `X-Advisor-Key`, que se valida contra la variable de entorno `ADVISOR_API_KEY`. En local sale de `backend/.env` (copia de [`backend/.env.example`](backend/.env.example), que trae una clave solo para desarrollo); la *Vista del Asesor* la pide una vez y la guarda en `sessionStorage`. Sin la variable definida, el listado responde 503.
+
+En producción no uses la clave de ejemplo: generá una propia (`python -c "import secrets; print(secrets.token_urlsafe(32))"`), cargala como variable de entorno en el servidor y publicá la API solo con HTTPS. Es una autenticación básica de clave compartida, sin usuarios ni límite de intentos.
+
+### Actualización automática de precios
+
+Mientras está en marcha, la API mantiene los precios al día ([`backend/actualizador.py`](backend/actualizador.py)). Cada minuto revisa si `prices.parquet` se escribió antes del último cierre de Nueva York (17:30 de un día hábil); si es así, corre `update_data.py` en otro proceso, prepara los datos nuevos aparte y recién entonces los publica. El envío del formulario nunca espera la descarga: mientras tanto responde con los datos anteriores. Si la descarga falla, avisa en la terminal y reintenta en una hora. `GET /` muestra hasta qué fecha llegan los precios cargados y si falló la última descarga.
+
+Se desactiva con `BFA_ACTUALIZAR_PRECIOS=0`; conviene hacerlo si la API corre con varios procesos o si ya usás una tarea programada.
+
+#### Workflow de GitHub (opcional)
+
+El workflow [`update_prices.yml`](.github/workflows/update_prices.yml) corre de lunes a viernes a las 22:30 UTC (después del cierre de EE.UU.), ejecuta `backend/update_data.py` y deja `prices.parquet` como artefacto `precios` de la corrida durante 7 días. No hace commits ni despliega nada.
+
+Para activarlo:
+
+1. Llevá el archivo a la rama por defecto (`main`): GitHub solo programa los workflows que están ahí.
+2. En la pestaña **Actions** del repositorio, verificá que los workflows estén habilitados y probalo con **Actualizar precios → Run workflow**.
+3. Hacé llegar el archivo al servidor de la API, de una de estas dos formas:
+   - Descargar el artefacto desde el servidor (necesita [GitHub CLI](https://cli.github.com/) y un token con permiso de lectura de Actions), a un directorio temporal, y moverlo sobre `backend/data/prices.parquet`:
+     ```bash
+     gh run download --repo lucasledesmapadilla/boutique-financial --name precios --dir /tmp/precios
+     mv /tmp/precios/prices.parquet backend/data/prices.parquet
+     ```
+   - O, si el servidor tiene su propio programador, correr ahí `python backend/update_data.py` con el mismo horario y prescindir del workflow.
+
+La API detecta el archivo nuevo sin reiniciarse. GitHub puede demorar las corridas programadas y las desactiva en repositorios públicos tras 60 días sin actividad. En un repositorio público, además, cualquier usuario con sesión en GitHub puede descargar el artefacto.
 
 ---
 
