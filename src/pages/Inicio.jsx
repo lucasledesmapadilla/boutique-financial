@@ -4,6 +4,7 @@ import DolarWidget from '../components/DolarWidget.jsx'
 import FormularioNombre from '../components/perfilador/FormularioNombre.jsx'
 import { usePerfilador } from '../components/perfilador/contexto.js'
 import { FOTOS, HeroBg, Rule } from '../components/Ui.jsx'
+import { API_BASE_URL } from '../data/api.js'
 import { ATENCION, DIRECCION, TELEFONO, whatsappUrl } from '../data/contacto.js'
 import { useIdioma } from '../i18n/contexto.js'
 
@@ -57,6 +58,7 @@ const TEXTOS = {
     perfilador: 'Perfilador de inversor',
     perfiladorTitulo: 'Descubrí tu perfil en pocos minutos.',
     aviso: 'Es una demo: tus respuestas no se envían ni se guardan.',
+    avisoConGuardado: 'Es una demo: tu nombre y tus respuestas se envían y se guardan en su servidor. No cargues datos sensibles.',
     baseTitulo: <>Base en Buenos Aires, {dorado('clientes en todo el mundo')}.</>,
     direccion: 'Dirección',
     telefono: 'Teléfono',
@@ -108,6 +110,7 @@ const TEXTOS = {
     perfilador: 'Investor profiler',
     perfiladorTitulo: 'Discover your profile in a few minutes.',
     aviso: 'This is a demo: your answers are not sent or stored.',
+    avisoConGuardado: 'This is a demo: your name and answers are sent to and stored on its server. Do not enter sensitive data.',
     baseTitulo: <>Based in Buenos Aires, {dorado('clients worldwide')}.</>,
     direccion: 'Address',
     telefono: 'Phone',
@@ -232,7 +235,7 @@ export default function Inicio() {
             <h3 className="title-serif mt-2 text-[28px]">{t.perfiladorTitulo}</h3>
             <Rule className="mt-4 mb-7" />
             <FormularioNombre onComenzar={abrirPerfilador} />
-            <p className="mt-5 text-[13px] leading-[21px] text-slate">{t.aviso}</p>
+            <p className="mt-5 text-[13px] leading-[21px] text-slate">{API_BASE_URL ? t.avisoConGuardado : t.aviso}</p>
           </div>
         </div>
       </section>
