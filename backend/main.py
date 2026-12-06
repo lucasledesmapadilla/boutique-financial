@@ -78,10 +78,15 @@ async def ciclo_de_vida(app: FastAPI):
     if os.getenv("BFA_ACTUALIZAR_PRECIOS", "1").strip() == "0":
         yield
         return
+    parar = threading.Event()
     try:
-        fotos.refrescar()  # que el primer envío no pague la lectura inicial
+        foto = fotos.refrescar()  # que el primer envío no pague la lectura inicial
     except Exception as error:
+        foto = None
         log.warning("Todavía no hay precios para cargar: %s", getattr(error, "detail", error))
+    if foto is not None:
+        # Mientras la persona completa el formulario, se dejan listos los resultados de todos los perfiles.
+        threading.Thread(target=precalentar, args=(foto, parar), name="precalentador", daemon=True).start()
     actualizador = Actualizador(RUTA_PRECIOS, lambda: fotos.refrescar(precalentar=True))
     app.state.actualizador = actualizador
     fotos.en_segundo_plano = True
@@ -89,6 +94,7 @@ async def ciclo_de_vida(app: FastAPI):
     try:
         yield
     finally:
+        parar.set()
         actualizador.detener()
         fotos.en_segundo_plano = False
         app.state.actualizador = None
@@ -172,22 +178,50 @@ class Foto:
         self.precios = qe.cargar_precios(ruta)
         # Lo común a todos los clientes (tendencias y covarianzas de cada mes): se calcula una vez.
         self.mercado = qe.preparar_mercado(self.precios)
-        # Un backtest por combinación de límites; el formulario genera pocas.
+        # También lo común a todos los backtests: carteras de referencia, régimen y lectura de hoy.
+        self.precalculo = qe.precalcular(self.precios, self.mercado)
+        # Un backtest por combinación de límites; el formulario genera pocas (qe.limites_posibles()).
         self.backtests: dict[tuple[float, float, float], dict] = {}
+        self._json: dict[tuple[float, float, float], bytes] = {}
+        self._referencias_semanales: dict[str, dict] = {}
+        self._candado = threading.Lock()
+        self._candados: dict[tuple[float, float, float], threading.Lock] = {}
 
     def backtest(self, vol_target: float, max_equity: float, max_single: float) -> dict:
         limites = (vol_target, max_equity, max_single)
-        if limites not in self.backtests:
-            restricciones = {"vol_target": vol_target, "max_equity": max_equity, "max_single_asset": max_single}
-            resultado = qe.run_backtest(self.precios, restricciones, mercado=self.mercado)
-            fechas = resultado["series"]["fechas"]
-            for referencia in resultado["benchmarks"].values():
+        resultado = self.backtests.get(limites)
+        if resultado is None:
+            with self._candado_de(limites):  # dos pedidos por la misma combinación no la calculan dos veces
+                resultado = self.backtests.get(limites)
+                if resultado is None:
+                    resultado = self.backtests[limites] = self._calcular(limites)
+        return resultado
+
+    def resultado_json(self, limites: tuple[float, float, float]) -> bytes:
+        """El backtest de esa combinación ya serializado, tal como va en la respuesta."""
+        cuerpo = self._json.get(limites)
+        if cuerpo is None:
+            cuerpo = self._json[limites] = _a_json(self.backtest(*limites))
+        return cuerpo
+
+    def _candado_de(self, limites: tuple[float, float, float]) -> threading.Lock:
+        with self._candado:
+            return self._candados.setdefault(limites, threading.Lock())
+
+    def _calcular(self, limites: tuple[float, float, float]) -> dict:
+        vol_target, max_equity, max_single = limites
+        restricciones = {"vol_target": vol_target, "max_equity": max_equity, "max_single_asset": max_single}
+        resultado = qe.run_backtest(self.precios, restricciones, mercado=self.mercado, precalculo=self.precalculo)
+        fechas = resultado["series"]["fechas"]
+        for nombre, referencia in resultado["benchmarks"].items():
+            # Las carteras de referencia son iguales para todos: su serie semanal se arma una sola vez.
+            if nombre not in self._referencias_semanales:
                 semanal = _series_semanales({"fechas": fechas, **referencia["series"]})
                 del semanal["fechas"]  # comparten las de resultado["series"]
-                referencia["series"] = semanal
-            resultado["series"] = _series_semanales(resultado["series"])
-            self.backtests[limites] = resultado
-        return self.backtests[limites]
+                self._referencias_semanales[nombre] = semanal
+            referencia["series"] = self._referencias_semanales[nombre]
+        resultado["series"] = _series_semanales(resultado["series"])
+        return resultado
 
 
 class Fotos:
@@ -218,8 +252,9 @@ class Fotos:
                 return anterior
             nueva = Foto(RUTA_PRECIOS, version)
             if precalentar and anterior is not None:
-                for limites in list(anterior.backtests):
+                for limites in dict.fromkeys([*qe.limites_posibles(), *anterior.backtests]):
                     nueva.backtest(*limites)
+                    nueva.resultado_json(limites)
             self.publicada = nueva
             return nueva
 
@@ -227,13 +262,36 @@ class Fotos:
 fotos = Fotos()
 
 
-def correr_motor(respuestas: list[int], foto: Foto) -> tuple[dict, dict]:
-    """Devuelve (restricciones, resultado) con los precios de la foto."""
+def precalentar(foto: Foto, parar: threading.Event) -> None:
+    """Deja calculados, de la combinación más común a la menos común, los resultados que puede pedir el formulario.
+
+    Corre en segundo plano: un pedido que llegue antes calcula lo suyo y comparte el candado con este hilo.
+    Se detiene si llega una foto más nueva, que se precalienta sola, o al apagar el servidor.
+    """
+    try:
+        for limites in qe.limites_posibles():
+            if parar.is_set() or fotos.publicada is not foto:
+                return
+            foto.resultado_json(limites)
+    except Exception:
+        log.exception("No se pudo precalentar los resultados")
+
+
+def correr_motor(respuestas: list[int], foto: Foto) -> tuple[dict, bytes]:
+    """Devuelve (restricciones, resultado en JSON) con los precios de la foto."""
     restricciones = qe.map_form_to_constraints({"respuestas": respuestas})
-    resultado = foto.backtest(
-        restricciones["vol_target"], restricciones["max_equity"], restricciones["max_single_asset"]
-    )
-    return restricciones, resultado
+    limites = (restricciones["vol_target"], restricciones["max_equity"], restricciones["max_single_asset"])
+    return restricciones, foto.resultado_json(limites)
+
+
+def _a_json(contenido) -> bytes:
+    """Lo mismo que hace FastAPI al responder un dict: JSON compacto en UTF-8, sin NaN."""
+    return json.dumps(contenido, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode("utf-8")
+
+
+def _con_resultado(datos: dict, resultado: bytes) -> bytes:
+    """JSON de `datos` con el campo "resultado" al final, sin volver a serializar el resultado."""
+    return _a_json(datos)[:-1] + b',"resultado":' + resultado + b"}"
 
 
 # --- SQLite --------------------------------------------------------------------
@@ -279,7 +337,7 @@ def exigir_asesor(x_advisor_key: Annotated[str | None, Header()] = None) -> None
 
 
 @app.post("/api/submit")
-def submit(envio: Envio) -> dict:
+def submit(envio: Envio) -> Response:
     restricciones, resultado = correr_motor(envio.respuestas, fotos.vigente())
     identificador = str(envio.id or uuid.uuid4())
     ahora = datetime.now(timezone.utc).isoformat(timespec="seconds")
@@ -301,13 +359,13 @@ def submit(envio: Envio) -> dict:
                 envio.idioma,
                 json.dumps(envio.respuestas),
                 json.dumps(restricciones),
-                json.dumps(resultado, allow_nan=False),
+                resultado.decode("utf-8"),
                 ahora,
                 ahora,
             ),
         ).fetchone()
 
-    return {
+    datos = {
         "id": identificador,
         "creado": fila["creado"],
         "actualizado": ahora,
@@ -315,12 +373,12 @@ def submit(envio: Envio) -> dict:
         "idioma": envio.idioma,
         "respuestas": envio.respuestas,
         "restricciones": restricciones,
-        "resultado": resultado,
     }
+    return Response(_con_resultado(datos, resultado), media_type="application/json")
 
 
 @app.get("/api/submissions", dependencies=[Depends(exigir_asesor)])
-def submissions(limite: Annotated[int, Query(ge=1, le=200)] = 50) -> dict:
+def submissions(limite: Annotated[int, Query(ge=1, le=200)] = 50) -> Response:
     """Clientes más recientes primero. Régimen, pesos y backtest se calculan con los precios actuales."""
     with base_de_datos() as db:
         total = db.execute("SELECT COUNT(*) FROM clientes").fetchone()[0]
@@ -331,19 +389,20 @@ def submissions(limite: Annotated[int, Query(ge=1, le=200)] = 50) -> dict:
         ).fetchall()
 
     foto = fotos.vigente()
-    precios = foto.precios
     clientes = []
     for fila in filas:
         respuestas = json.loads(fila["respuestas"])
         restricciones, resultado = correr_motor(respuestas, foto)
-        clientes.append({**dict(fila), "respuestas": respuestas, "restricciones": restricciones, "resultado": resultado})
+        clientes.append(_con_resultado({**dict(fila), "respuestas": respuestas, "restricciones": restricciones}, resultado))
 
-    return {
-        "regimen": qe.resumen_regimen(precios),
-        "fecha_datos": precios.index[-1].date().isoformat(),
-        "total": total,
-        "clientes": clientes,
-    }
+    cabecera = _a_json(
+        {
+            "regimen": foto.precalculo.regimen,
+            "fecha_datos": foto.precios.index[-1].date().isoformat(),
+            "total": total,
+        }
+    )
+    return Response(cabecera[:-1] + b',"clientes":[' + b",".join(clientes) + b"]}", media_type="application/json")
 
 
 if __name__ == "__main__":

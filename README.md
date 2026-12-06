@@ -94,6 +94,14 @@ Mientras está en marcha, la API mantiene los precios al día ([`backend/actuali
 
 Se desactiva con `BFA_ACTUALIZAR_PRECIOS=0`; conviene hacerlo si la API corre con varios procesos o si ya usás una tarea programada.
 
+### Tiempo de espera del formulario
+
+Lo que depende de los precios y no del cliente se calcula una sola vez por versión de precios (la `Foto` de `backend/main.py`): las lecturas mensuales del mercado, las carteras de referencia 60/40 y SPY, el régimen y la lectura de hoy. Al cliente solo le queda su propio backtest, que depende de tres límites (volatilidad objetivo, máximo en renta variable y máximo por activo). El formulario puede producir un número finito de combinaciones (`quant_engine.limites_posibles()`), y apenas arranca la API un hilo en segundo plano las deja calculadas, de la más común a la menos común; lo mismo se hace con cada actualización de precios, antes de publicarla. Las respuestas se arman con el resultado ya serializado.
+
+En la web, la portada y el botón del perfilador le piden `GET /` a la API (en segundo plano, sin datos y sin mostrar errores) para despertarla mientras la persona responde las 7 preguntas.
+
+Nada de esto cambia ningún número: `backend/test_rendimiento.py` compara cada camino rápido, bit a bit, con una copia de lo que se calculaba antes.
+
 ### Despliegue de la API en Render
 
 [`render.yaml`](render.yaml) describe el servicio (**New → Blueprint**, rama `main`). Para crearlo a mano como **Web Service**:

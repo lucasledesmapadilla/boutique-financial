@@ -6,7 +6,9 @@ recién genera retorno a partir de la rueda siguiente.
 
 from __future__ import annotations
 
+import itertools
 from collections.abc import Callable, Mapping, Sequence
+from functools import lru_cache
 from pathlib import Path
 from typing import NamedTuple
 
@@ -48,6 +50,7 @@ COSTO_BPS = 10.0
 BANDA_NO_OPERACION = 0.05  # un cambio de peso menor a esto no se opera
 TOLERANCIA = 1e-12  # holgura numérica al comparar contra los topes
 MIN_ACTIVOS_INICIO = 5  # el backtest arranca cuando hay al menos 5 activos de riesgo con historia
+REZAGO = 1  # ruedas entre la señal (cierre de t) y la operación
 
 # Carteras de referencia: pesos fijos, rebalanceados en las mismas fechas que la estrategia.
 BENCHMARKS = {
@@ -149,6 +152,21 @@ def map_form_to_constraints(form_data) -> dict:
     }
 
 
+@lru_cache(maxsize=1)
+def limites_posibles() -> tuple[tuple[float, float, float], ...]:
+    """Todas las combinaciones (vol_target, max_equity, max_single_asset) que puede dar el formulario.
+
+    De la más frecuente a la menos frecuente entre las respuestas posibles, que es el orden en que
+    conviene tenerlas listas. "capital" no puntúa ni topea, así que no cambia la combinación.
+    """
+    frecuencia: dict[tuple[float, float, float], int] = {}
+    for respuestas in itertools.product(range(4), repeat=len(PREGUNTAS_CON_PUNTAJE)):
+        c = map_form_to_constraints({"respuestas": [*respuestas, 0]})
+        limites = (c["vol_target"], c["max_equity"], c["max_single_asset"])
+        frecuencia[limites] = frecuencia.get(limites, 0) + 1
+    return tuple(sorted(frecuencia, key=lambda limites: (-frecuencia[limites], limites)))
+
+
 # --- Asignación --------------------------------------------------------------
 
 
@@ -181,16 +199,34 @@ def _ventana_tendencia(precios_hasta_t: pd.DataFrame) -> pd.DataFrame:
     return cola.ffill(limit=MAX_HUECO).iloc[-VENTANA_TENDENCIA:]
 
 
-def _activos_con_historia(precios_hasta_t: pd.DataFrame, ventana: pd.DataFrame) -> list[str]:
+def _activos_con_historia(
+    precios_hasta_t: pd.DataFrame, ventana: pd.DataFrame, publicados: pd.Series | None = None
+) -> list[str]:
     """Activos de riesgo que existen para el motor en la última fecha.
 
     Exige 200 precios publicados hasta esa fecha (los huecos completados no cuentan) y
-    la ventana de 200 ruedas sin faltantes.
+    la ventana de 200 ruedas sin faltantes. `publicados`, si se pasa, es precios_hasta_t.count().
     """
     if len(ventana) < VENTANA_TENDENCIA:
         return []
-    publicados = precios_hasta_t.count()
-    return [t for t in ACTIVOS_RIESGO if publicados[t] >= VENTANA_TENDENCIA and ventana[t].notna().all()]
+    if publicados is None:
+        publicados = precios_hasta_t.count()
+    suficientes = publicados[ACTIVOS_RIESGO].to_numpy() >= VENTANA_TENDENCIA
+    completos = ventana[ACTIVOS_RIESGO].notna().all().to_numpy()
+    return [t for t, existe in zip(ACTIVOS_RIESGO, suficientes & completos) if existe]
+
+
+def _en_tendencia(ventana: pd.DataFrame, activos: list[str]) -> list[str]:
+    """Los activos cuyo último precio está en o por encima de su media simple de 200 ruedas.
+
+    La media es suma sobre cantidad, con la suma de cada activo sobre sus 200 precios seguidos en memoria
+    (el mismo cálculo que hace Series.mean()), para que el resultado no cambie un solo bit.
+    """
+    if not activos:
+        return []
+    valores = ventana[activos].to_numpy()
+    medias = np.ascontiguousarray(valores.T).sum(axis=1) / len(ventana)
+    return [t for t, por_encima in zip(activos, valores[-1] >= medias) if por_encima]
 
 
 def _covarianza(ventana: pd.DataFrame, activos: list[str]) -> pd.DataFrame:
@@ -211,15 +247,15 @@ class Lectura(NamedTuple):
     cov: np.ndarray  # covarianza anualizada de 63 ruedas; 0 donde base es 0
 
 
-def _leer_mercado(precios_hasta_t: pd.DataFrame) -> Lectura:
+def _leer_mercado(precios_hasta_t: pd.DataFrame, publicados: pd.Series | None = None) -> Lectura:
     ventana = _ventana_tendencia(precios_hasta_t)
     if pd.isna(ventana[REFUGIO].iloc[-1]):
         raise ValueError(f"No hay precio del activo refugio ({REFUGIO}) en la fecha de cálculo")
 
     base = np.zeros(len(UNIVERSO))
     cov = np.zeros((len(UNIVERSO), len(UNIVERSO)))
-    candidatos = _activos_con_historia(precios_hasta_t, ventana)
-    en_tendencia = [t for t in candidatos if ventana[t].iloc[-1] >= ventana[t].mean()]
+    candidatos = _activos_con_historia(precios_hasta_t, ventana, publicados)
+    en_tendencia = _en_tendencia(ventana, candidatos)
     if en_tendencia:
         retornos = ventana[en_tendencia].iloc[-(VENTANA_VOL + 1) :].pct_change(fill_method=None).iloc[1:]
         vol = retornos.std() * np.sqrt(DIAS_ANIO)
@@ -249,8 +285,12 @@ def _asignar(lectura: Lectura, vol_target: float, max_equity: float, max_single:
     return pesos
 
 
-def calcular_pesos_adaptativos(precios_hasta_t: pd.DataFrame, constraints: Mapping) -> pd.Series:
+def calcular_pesos_adaptativos(
+    precios_hasta_t: pd.DataFrame, constraints: Mapping, lectura: Lectura | None = None
+) -> pd.Series:
     """Pesos objetivo al cierre de la última fecha de `precios_hasta_t`. Suman 1.
+
+    `lectura`, si se pasa, tiene que ser _leer_mercado(precios_hasta_t): sirve para no repetirla.
 
     1. Tendencia: queda afuera todo activo por debajo de su SMA de 200 ruedas
        (o que todavía no tiene 200 ruedas de historia).
@@ -261,7 +301,9 @@ def calcular_pesos_adaptativos(precios_hasta_t: pd.DataFrame, constraints: Mappi
     """
     limites = _validar_restricciones(constraints)
     _validar_precios(precios_hasta_t)
-    return pd.Series(_asignar(_leer_mercado(precios_hasta_t), *limites), index=UNIVERSO)
+    if lectura is None:
+        lectura = _leer_mercado(precios_hasta_t)
+    return pd.Series(_asignar(lectura, *limites), index=UNIVERSO)
 
 
 # --- Banda de no-operación ---------------------------------------------------
@@ -339,8 +381,26 @@ def fechas_de_rebalanceo(indice: pd.DatetimeIndex) -> pd.DatetimeIndex:
     return indice[:-1][meses[:-1] != meses[1:]]
 
 
+class Diarios(NamedTuple):
+    """Los retornos diarios del universo, preparados una vez para recorrerlos rueda por rueda."""
+
+    retornos: pd.DataFrame
+    limpios: np.ndarray  # los mismos retornos, con 0 donde falta el dato (C-contiguo: filas de 24)
+    uno_mas: np.ndarray  # 1 + limpios
+    faltante: np.ndarray  # True donde falta el dato
+    hay_faltante: np.ndarray  # True en las ruedas con algún dato faltante
+
+
 def _retornos_diarios(precios: pd.DataFrame) -> pd.DataFrame:
     return precios[UNIVERSO].ffill(limit=MAX_HUECO).pct_change(fill_method=None)
+
+
+def _preparar_diarios(precios: pd.DataFrame) -> Diarios:
+    retornos = _retornos_diarios(precios)
+    valores = retornos.to_numpy()
+    limpios = np.ascontiguousarray(np.nan_to_num(valores))
+    faltante = np.isnan(valores)
+    return Diarios(retornos, limpios, 1.0 + limpios, faltante, faltante.any(axis=1))
 
 
 def _simular_cartera(
@@ -348,26 +408,36 @@ def _simular_cartera(
     fechas_ejecucion: pd.DatetimeIndex,
     decidir: Callable[[pd.Timestamp, np.ndarray | None], np.ndarray],
     costo_bps: float,
+    diarios: Diarios | None = None,
 ) -> dict:
     """Recorre las ruedas desde la primera orden: opera, cobra costos y deja derivar los pesos.
 
     `decidir(fecha, actuales)` devuelve los pesos que pasan a regir en esa rueda; `actuales`
-    es la cartera ya derivada, o None si todavía no se invirtió nada.
+    es la cartera ya derivada, o None si todavía no se invirtió nada. `diarios`, si se pasa,
+    tiene que ser _preparar_diarios(precios).
+
+    Por rueda hace las mismas operaciones de siempre sobre los mismos números (producto escalar
+    del día, retorno neto, deriva de los pesos): lo que se saca del bucle es todo lo que no
+    depende de la cartera, que se calcula una vez para toda la serie.
     """
-    retornos = _retornos_diarios(precios)
+    if diarios is None:
+        diarios = _preparar_diarios(precios)
+    retornos = diarios.retornos
     inicio = precios.index.get_loc(fechas_ejecucion[0])
     fechas = precios.index[inicio:]
-    matriz_retornos = retornos.iloc[inicio:].to_numpy()
-    ordenes = set(fechas_ejecucion)
+    limpios, uno_mas = diarios.limpios[inicio:], diarios.uno_mas[inicio:]
+    faltante, hay_faltante = diarios.faltante[inicio:], diarios.hay_faltante[inicio:]
+    es_orden = fechas.isin(fechas_ejecucion)
 
     actuales = np.zeros(len(UNIVERSO))  # antes de la primera orden la cartera es efectivo sin invertir
     netos = np.empty(len(fechas))
     turnover = {}
     previos = {}
     ejecutados = {}
-    for i, fecha in enumerate(fechas):
+    for i in range(len(fechas)):
         costo = 0.0
-        if fecha in ordenes:
+        if es_orden[i]:
+            fecha = fechas[i]
             objetivo = np.array(decidir(fecha, actuales.copy() if turnover else None), dtype=float)
             turnover[fecha] = float(np.abs(objetivo - actuales).sum())
             costo = turnover[fecha] * costo_bps / 10_000
@@ -375,13 +445,11 @@ def _simular_cartera(
             actuales = objetivo
             ejecutados[fecha] = objetivo
 
-        del_dia = matriz_retornos[i]
-        if np.isnan(del_dia[actuales > 0]).any():
-            raise ValueError(f"Falta el precio de un activo en cartera el {fecha.date()}")
-        del_dia = np.nan_to_num(del_dia)
-        bruto = float(actuales @ del_dia)
+        if hay_faltante[i] and (faltante[i] & (actuales > 0)).any():
+            raise ValueError(f"Falta el precio de un activo en cartera el {fechas[i].date()}")
+        bruto = float(actuales @ limpios[i])
         netos[i] = (1.0 - costo) * (1.0 + bruto) - 1.0
-        actuales = actuales * (1.0 + del_dia) / (1.0 + bruto)
+        actuales = actuales * uno_mas[i] / (1.0 + bruto)
 
     retornos_netos = pd.Series(netos, index=fechas, name="retorno")
     # Base 100 en el cierre previo a la primera rueda invertida.
@@ -409,26 +477,40 @@ def preparar_mercado(precios: pd.DataFrame) -> dict[pd.Timestamp, Lectura]:
     No depende del cliente: sirve para todos los backtests sobre los mismos precios.
     """
     _validar_precios(precios)
+    # Precios publicados de cada activo hasta cada fecha: lo mismo que precios.loc[:t].count(), sin recontar.
+    publicados = precios[UNIVERSO].notna().cumsum()
     lecturas = {}
     for t in fechas_de_rebalanceo(precios.index):
         historia = precios.loc[:t]
+        hasta_t = publicados.loc[t]
         if not lecturas:
             ventana = _ventana_tendencia(historia)
-            if pd.isna(ventana[REFUGIO].iloc[-1]) or len(_activos_con_historia(historia, ventana)) < MIN_ACTIVOS_INICIO:
+            if pd.isna(ventana[REFUGIO].iloc[-1]) or len(_activos_con_historia(historia, ventana, hasta_t)) < MIN_ACTIVOS_INICIO:
                 continue
-        lecturas[t] = _leer_mercado(historia)
+        lecturas[t] = _leer_mercado(historia, hasta_t)
     if not lecturas:
         raise ValueError("No hay historia suficiente para correr el backtest")
     return lecturas
+
+
+def _origen_de_las_ordenes(precios: pd.DataFrame, fechas_senal, rezago: int) -> dict[pd.Timestamp, pd.Timestamp]:
+    """Rueda en que rige cada señal -> fecha en que se calculó."""
+    origen = {}
+    for t in fechas_senal:
+        posicion = precios.index.get_loc(t) + rezago
+        if posicion < len(precios):
+            origen[precios.index[posicion]] = t
+    return origen
 
 
 def simular_walk_forward(
     precios: pd.DataFrame,
     constraints: Mapping,
     costo_bps: float = COSTO_BPS,
-    rezago: int = 1,
+    rezago: int = REZAGO,
     banda: float = BANDA_NO_OPERACION,
     mercado: Mapping[pd.Timestamp, Lectura] | None = None,
+    diarios: Diarios | None = None,
 ) -> dict:
     """Rebalanceo mensual: señal al cierre de t, vigente desde la rueda t+rezago.
 
@@ -437,7 +519,8 @@ def simular_walk_forward(
     La primera orden compra el objetivo completo; las siguientes pasan por la banda
     de no-operación (banda=0 la desactiva).
 
-    `mercado`, si se pasa, tiene que ser preparar_mercado() de estos mismos precios.
+    `mercado`, si se pasa, tiene que ser preparar_mercado() de estos mismos precios, y `diarios`
+    _preparar_diarios() de ellos.
     """
     if rezago < 1:
         raise ValueError("rezago debe ser al menos 1: operar en la misma rueda de la señal es look-ahead")
@@ -451,12 +534,7 @@ def simular_walk_forward(
     objetivos = {t: _asignar(lectura, *limites) for t, lectura in mercado.items()}
     pesos_señal = pd.DataFrame.from_dict(objetivos, orient="index", columns=UNIVERSO)
 
-    # Rueda en que rige cada señal -> fecha en que se calculó.
-    origen = {}
-    for t in objetivos:
-        posicion = precios.index.get_loc(t) + rezago
-        if posicion < len(precios):
-            origen[precios.index[posicion]] = t
+    origen = _origen_de_las_ordenes(precios, objetivos, rezago)
     if not origen:
         raise ValueError("No hay ruedas posteriores a la primera señal")
 
@@ -466,7 +544,7 @@ def simular_walk_forward(
             return objetivos[t]
         return _operar_con_banda(objetivos[t], actuales, mercado[t].cov, limites, banda)
 
-    simulacion = _simular_cartera(precios, pd.DatetimeIndex(list(origen)), decidir, costo_bps)
+    simulacion = _simular_cartera(precios, pd.DatetimeIndex(list(origen)), decidir, costo_bps, diarios)
     return {"pesos_señal": pesos_señal, **simulacion}
 
 
@@ -475,11 +553,12 @@ def simular_benchmark(
     pesos: Mapping[str, float],
     fechas_ejecucion: pd.DatetimeIndex,
     costo_bps: float = COSTO_BPS,
+    diarios: Diarios | None = None,
 ) -> dict:
     """Cartera de pesos fijos, operada en las fechas dadas y con el mismo costo que la estrategia."""
     _validar_precios(precios)
     fijos = pd.Series(pesos, dtype=float).reindex(UNIVERSO, fill_value=0.0)
-    return _simular_cartera(precios, fechas_ejecucion, lambda fecha, actuales: fijos.to_numpy(), costo_bps)
+    return _simular_cartera(precios, fechas_ejecucion, lambda fecha, actuales: fijos.to_numpy(), costo_bps, diarios)
 
 
 def calcular_stress_tests(simulaciones: Mapping[str, Mapping]) -> list[dict]:
@@ -538,7 +617,7 @@ def resumen_regimen(precios_hasta_t: pd.DataFrame) -> dict:
     if REFERENCIA_REGIMEN not in candidatos:
         raise ValueError(f"No hay historia suficiente de {REFERENCIA_REGIMEN}")
 
-    en_tendencia = [t for t in candidatos if ventana[t].iloc[-1] >= ventana[t].mean()]
+    en_tendencia = _en_tendencia(ventana, candidatos)
     amplitud = len(en_tendencia) / len(candidatos)
     referencia = ventana[REFERENCIA_REGIMEN]
     distancia = float(referencia.iloc[-1] / referencia.mean() - 1.0)
@@ -575,38 +654,101 @@ def _series(simulacion: Mapping) -> dict:
     }
 
 
+class Precalculo(NamedTuple):
+    """Lo que un backtest necesita y no depende de los límites de cada cliente.
+
+    Las carteras de referencia, el régimen y la lectura de hoy salen de los precios y nada más:
+    se calculan una vez por juego de precios y sirven a todos los clientes. Es de solo lectura.
+    """
+
+    costo_bps: float
+    diarios: Diarios
+    ordenes: pd.DatetimeIndex  # ruedas en que se opera, las mismas para cualquier cliente
+    indice: pd.DatetimeIndex  # fechas de la curva de equity
+    fechas: list[str]  # el índice, en texto ISO
+    simulaciones: dict[str, dict]  # simulación de cada cartera de referencia
+    referencias: dict[str, dict]  # lo que sale de cada una en el resultado: pesos, métricas y series
+    regimen: dict
+    lectura_hoy: Lectura
+
+
+def precalcular(
+    precios: pd.DataFrame,
+    mercado: Mapping[pd.Timestamp, Lectura] | None = None,
+    costo_bps: float = COSTO_BPS,
+) -> Precalculo:
+    """Calcula lo común a todos los backtests sobre estos precios (ver Precalculo)."""
+    _validar_precios(precios)
+    if mercado is None:
+        mercado = preparar_mercado(precios)
+    origen = _origen_de_las_ordenes(precios, mercado, REZAGO)
+    if not origen:
+        raise ValueError("No hay ruedas posteriores a la primera señal")
+    ordenes = pd.DatetimeIndex(list(origen))
+    diarios = _preparar_diarios(precios)
+    simulaciones = {
+        nombre: simular_benchmark(precios, pesos, ordenes, costo_bps, diarios) for nombre, pesos in BENCHMARKS.items()
+    }
+    indice = next(iter(simulaciones.values()))["equity"].index
+    return Precalculo(
+        costo_bps=costo_bps,
+        diarios=diarios,
+        ordenes=ordenes,
+        indice=indice,
+        fechas=[f.date().isoformat() for f in indice],
+        simulaciones=simulaciones,
+        referencias={
+            nombre: {"pesos": BENCHMARKS[nombre], "metricas": calcular_metricas(s), "series": _series(s)}
+            for nombre, s in simulaciones.items()
+        },
+        regimen=resumen_regimen(precios),
+        lectura_hoy=_leer_mercado(precios),
+    )
+
+
 def run_backtest(
     precios: pd.DataFrame,
     constraints: Mapping,
     costo_bps: float = COSTO_BPS,
     banda: float = BANDA_NO_OPERACION,
     mercado: Mapping[pd.Timestamp, Lectura] | None = None,
+    precalculo: Precalculo | None = None,
 ) -> dict:
-    """Backtest walk-forward + benchmarks + stress tests + foto de hoy, serializable a JSON."""
-    simulacion = simular_walk_forward(precios, constraints, costo_bps=costo_bps, banda=banda, mercado=mercado)
-    referencias = {
-        nombre: simular_benchmark(precios, pesos, simulacion["turnover"].index, costo_bps)
-        for nombre, pesos in BENCHMARKS.items()
-    }
-    pesos_hoy = calcular_pesos_adaptativos(precios, constraints)
-    por_clase = pesos_hoy.groupby(pd.Series(CLASES)).sum()
+    """Backtest walk-forward + benchmarks + stress tests + foto de hoy, serializable a JSON.
+
+    `mercado` y `precalculo`, si se pasan, tienen que ser preparar_mercado() y precalcular() de estos
+    mismos precios (con este costo): el resultado es el mismo, solo que no se repite lo común.
+    Quien lo reciba no debe modificar las listas y los diccionarios que comparten los resultados.
+    """
+    _validar_restricciones(constraints)
+    if mercado is None:
+        mercado = preparar_mercado(precios)
+    if precalculo is None or precalculo.costo_bps != costo_bps:
+        precalculo = precalcular(precios, mercado, costo_bps)
+    if not precalculo.diarios.retornos.index.equals(precios.index):
+        raise ValueError("El precálculo no corresponde a estos precios")
+    simulacion = simular_walk_forward(
+        precios, constraints, costo_bps=costo_bps, banda=banda, mercado=mercado, diarios=precalculo.diarios
+    )
     equity = simulacion["equity"]
+    if not (simulacion["turnover"].index.equals(precalculo.ordenes) and equity.index.equals(precalculo.indice)):
+        raise ValueError("El precálculo no corresponde a estos precios")
+
+    pesos_hoy = calcular_pesos_adaptativos(precios, constraints, lectura=precalculo.lectura_hoy)
+    por_clase = pesos_hoy.groupby(pd.Series(CLASES)).sum()
 
     return {
         "periodo": {"inicio": equity.index[0].date().isoformat(), "fin": equity.index[-1].date().isoformat()},
         "metricas": calcular_metricas(simulacion),
-        "regimen": resumen_regimen(precios),
+        "regimen": dict(precalculo.regimen),
         "fecha_pesos": precios.index[-1].date().isoformat(),
         "pesos_hoy": {t: float(pesos_hoy[t]) for t in UNIVERSO},
         "clases": CLASES,
         "pesos_por_clase": {c: float(por_clase[c]) for c in dict.fromkeys(CLASES.values())},
-        "series": {"fechas": [f.date().isoformat() for f in equity.index], **_series(simulacion)},
+        "series": {"fechas": precalculo.fechas, **_series(simulacion)},
         # Mismas fechas que series["fechas"].
-        "benchmarks": {
-            nombre: {"pesos": BENCHMARKS[nombre], "metricas": calcular_metricas(s), "series": _series(s)}
-            for nombre, s in referencias.items()
-        },
-        "stress_tests": calcular_stress_tests({"estrategia": simulacion, **referencias}),
+        "benchmarks": {nombre: dict(referencia) for nombre, referencia in precalculo.referencias.items()},
+        "stress_tests": calcular_stress_tests({"estrategia": simulacion, **precalculo.simulaciones}),
     }
 
 

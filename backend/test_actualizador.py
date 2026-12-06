@@ -122,8 +122,8 @@ def test_el_envio_no_espera_a_la_descarga(tmp_path, monkeypatch):
         anterior = main.fotos.publicada
         liberar.set()
         esperar(lambda: main.fotos.publicada is not anterior)
-        # La foto nueva llega preparada y con los backtests que ya se habían pedido
-        assert set(main.fotos.publicada.backtests) == set(anterior.backtests)
+        # La foto nueva llega preparada y con los backtests de todas las combinaciones del formulario
+        assert set(anterior.backtests) <= set(main.fotos.publicada.backtests) == set(main.qe.limites_posibles())
         despues = cliente.post("/api/submit", json=envio()).json()["resultado"]
         assert despues["fecha_pesos"] == precios.index[-1].date().isoformat()
         estado = cliente.get("/").json()

@@ -1,10 +1,11 @@
+import { useEffect } from 'react'
 import { Link } from 'react-router-dom'
 import { MapPin } from 'lucide-react'
 import DolarWidget from '../components/DolarWidget.jsx'
 import FormularioNombre from '../components/perfilador/FormularioNombre.jsx'
 import { usePerfilador } from '../components/perfilador/contexto.js'
 import { FOTOS, HeroBg, Rule } from '../components/Ui.jsx'
-import { API_BASE_URL } from '../data/api.js'
+import { API_BASE_URL, despertarApi } from '../data/api.js'
 import { ATENCION, DIRECCION, TELEFONO, whatsappUrl } from '../data/contacto.js'
 import { useIdioma } from '../i18n/contexto.js'
 
@@ -128,6 +129,8 @@ export default function Inicio() {
   const { idioma } = useIdioma()
   const t = TEXTOS[idioma]
   const whatsapp = whatsappUrl(idioma)
+
+  useEffect(despertarApi, []) // la persona suele pasar por la portada antes de abrir el perfilador
 
   return (
     <>
