@@ -3,7 +3,7 @@ import { capitalElegido, formatoFechaHora } from '../../../data/ficha.js'
 import { PERFILES, PREGUNTAS } from '../../../data/perfilador.js'
 import { fechaCorta, numero, porcentaje } from './formatos.js'
 import TablaStress from './TablaStress.jsx'
-import { CARTERAS, COLOR_CARTERA, describir, explicarTactica, filasMetricas, nombresCarteras, pesoVisible, repartirCartera, TEXTOS } from './textos.js'
+import { CARTERAS, COLOR_CARTERA, describir, enterosPorClase, explicarTactica, filasMetricas, nombresCarteras, pesoVisible, repartirCartera, TEXTOS } from './textos.js'
 
 const TEXTOS_PROPUESTA = {
   es: {
@@ -71,9 +71,9 @@ export default function Propuesta({ datos, idioma }) {
   const nombres = nombresCarteras(t)
   const metricasDe = { estrategia: metricas, '60_40': benchmarks['60_40'].metricas, spy: benchmarks.spy.metricas }
   const porClase = (pesos) =>
-    Object.entries(pesos)
-      .filter(([, peso]) => peso > 0.0005)
-      .map(([clase, peso]) => `${t.clasesCortas[clase]} ${porcentaje(peso, idioma, 0)}`)
+    Object.entries(enterosPorClase(pesos))
+      .filter(([, peso]) => peso > 0)
+      .map(([clase, peso]) => `${t.clasesCortas[clase]} ${porcentaje(peso / 100, idioma, 0)}`)
       .join(' · ')
   const perfil = PERFILES[idioma].find((x) => x.id === restricciones.perfil)
   const fecha = (f) => fechaCorta(f, idioma)

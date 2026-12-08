@@ -1,14 +1,14 @@
 import { armarActivo } from '../../../data/perfilador.js'
 import Asignacion from '../Asignacion.jsx'
 import { tarjeta } from '../estilos.js'
-import { aEnteros, fechaCorta, numero, porcentaje } from './formatos.js'
+import { fechaCorta, numero, porcentaje } from './formatos.js'
 import BotonPropuesta from './BotonPropuesta.jsx'
 import Explicacion from './Explicacion.jsx'
 import GraficoSerie from './GraficoSerie.jsx'
 import GraficoStress from './GraficoStress.jsx'
 import TablaComparativa from './TablaComparativa.jsx'
 import TablaStress from './TablaStress.jsx'
-import { CLASES, describir, explicarTactica, pesoVisible, repartirCartera, TEXTOS } from './textos.js'
+import { CLASES, describir, enterosPorClase, explicarTactica, pesoVisible, repartirCartera, TEXTOS } from './textos.js'
 
 const encabezado = 'text-[12.3px] font-bold uppercase tracking-[0.08em] text-slate'
 const celdaTitulo = 'text-[12px] uppercase tracking-[0.08em] text-slate'
@@ -28,11 +28,8 @@ function Datos({ items }) {
 }
 
 /** Pesos por clase (suman 1) a porciones enteras, en el orden fijo de las clases. */
-const porciones = (pesos, idioma) => {
-  const clases = Object.entries(pesos)
-  const enteros = aEnteros(clases.map(([, peso]) => peso))
-  return clases.map(([clase], i) => ({ clase, ...armarActivo(idioma, ...CLASES[clase], enteros[i]) }))
-}
+const porciones = (pesos, idioma) =>
+  Object.entries(enterosPorClase(pesos)).map(([clase, peso]) => ({ clase, ...armarActivo(idioma, ...CLASES[clase], peso) }))
 
 /** Barra segmentada con el porcentaje escrito en cada tramo que tenga lugar. */
 function Barra({ porciones: partes, etiqueta }) {

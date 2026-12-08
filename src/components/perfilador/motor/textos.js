@@ -1,6 +1,6 @@
 // Datos y textos compartidos por el informe en pantalla y la propuesta imprimible.
 import { PREGUNTAS } from '../../../data/perfilador.js'
-import { porcentaje } from './formatos.js'
+import { aEnteros, porcentaje } from './formatos.js'
 
 // Clase de activo del motor -> [clave de color, nombre] del perfilador
 export const CLASES = {
@@ -257,6 +257,16 @@ export function describir({ restricciones, resultado }, idioma) {
   }
 }
 
+/**
+ * Pesos por clase (suman 1) a porcentajes enteros que suman 100: {clase: entero}, en el orden de las clases.
+ * Es el único redondeo por clase: lo usan la barra, la tabla, la frase explicativa y la propuesta en PDF.
+ */
+export function enterosPorClase(pesos) {
+  const clases = Object.entries(pesos)
+  const enteros = aEnteros(clases.map(([, peso]) => peso))
+  return Object.fromEntries(clases.map(([clase], i) => [clase, enteros[i]]))
+}
+
 // Un color por cartera, el mismo en la tabla comparativa y en el stress test.
 export const CARTERAS = ['estrategia', '60_40', 'spy']
 export const COLOR_CARTERA = { estrategia: '#9c8326', '60_40': '#2563a8', spy: '#4f5661' }
@@ -272,17 +282,19 @@ export function explicarTactica(resultado, idioma) {
   if (!estrategica || !tendencia) return null
   const t = TEXTOS[idioma]
   const pct = (v) => porcentaje(v, idioma, 0)
+  const entero = (n) => pct(n / 100)
   const escalones = Object.entries(tendencia)
     .filter(([etf, e]) => clases[etf] === 'renta_variable' && e !== null)
     .map(([, e]) => e)
   const cuantos = (e) => escalones.filter((x) => x === e).length
-  const objetivo = estrategica.renta_variable
-  const actual = hoy.renta_variable
-  const shy = pct(hoy.liquidez)
+  // Los mismos enteros que la barra y la tabla de División de activos: nunca difieren en un punto.
+  const objetivo = enterosPorClase(estrategica).renta_variable
+  const { renta_variable: actual, liquidez } = enterosPorClase(hoy)
+  const shy = entero(liquidez)
   const frase =
-    actual >= objetivo - 0.005
-      ? t.tacticaIgual(pct(objetivo), shy)
-      : t.tacticaMenor(pct(objetivo), cuantos(1) === escalones.length ? t.estadoVol : t.estadosFiltro[regimen.regimen], pct(actual), shy)
+    actual >= objetivo
+      ? t.tacticaIgual(entero(objetivo), shy)
+      : t.tacticaMenor(entero(objetivo), cuantos(1) === escalones.length ? t.estadoVol : t.estadosFiltro[regimen.regimen], entero(actual), shy)
   const detalles = [t.escalones(cuantos(1), cuantos(0.5), cuantos(0))]
   if (resultado.recorte_volatilidad_hoy < 0.995) detalles.push(t.recorteVol(pct(resultado.recorte_volatilidad_hoy)))
   return { frase, detalles }
