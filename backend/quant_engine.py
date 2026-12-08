@@ -1,7 +1,8 @@
 """Motor de Asset Allocation dinámico y backtest walk-forward.
 
 Regla de causalidad: toda decisión con fecha t se calcula con `precios.loc[:t]` y
-recién genera retorno a partir de la rueda siguiente.
+recién genera retorno a partir de la rueda siguiente. El filtro de tendencia, además, recuerda
+su estado del cierre de mes anterior, que también sale de precios hasta esa fecha.
 """
 
 from __future__ import annotations
@@ -10,6 +11,7 @@ import itertools
 from collections.abc import Callable, Mapping, Sequence
 from functools import lru_cache
 from pathlib import Path
+from types import MappingProxyType
 from typing import NamedTuple
 
 import numpy as np
@@ -51,7 +53,8 @@ BANDA_NO_OPERACION = 0.05  # un cambio de peso menor a esto no se opera
 TOLERANCIA = 1e-12  # holgura numérica al comparar contra los topes
 MIN_ACTIVOS_INICIO = 5  # el backtest arranca cuando hay al menos 5 activos de riesgo con historia
 REZAGO = 1  # ruedas entre la señal (cierre de t) y la operación
-VENTANA_TENDENCIA_CORTA = 50  # segunda lectura del filtro de tendencia escalonado
+VENTANA_TENDENCIA_MEDIA = 126  # segunda media del filtro de tendencia escalonado (unos seis meses)
+HISTERESIS = 0.02  # el precio tiene que alejarse más de 2% de una media para que su lectura cambie de lado
 # Presupuesto estratégico fuera de la renta variable: un tercio a alternativos, hasta 10%; el resto a renta fija.
 FRACCION_ALTERNATIVOS = 1 / 3
 TOPE_ALTERNATIVOS = 0.10
@@ -247,22 +250,46 @@ def _volatilidad_ex_ante(pesos: pd.Series, cov: pd.DataFrame) -> float:
     return float(np.sqrt(max(valores @ cov.to_numpy() @ valores, 0.0)))
 
 
-def _exposicion_por_tendencia(ventana: pd.DataFrame, activos: list[str]) -> np.ndarray:
-    """Filtro de tendencia escalonado: cuánto de su presupuesto puede usar cada activo (1, 0,5 o 0).
+# Estado del filtro de tendencia por activo: (sobre la media de 200, sobre la media de 126).
+EstadoTendencia = Mapping[str, tuple[bool, bool]]
+SIN_ESTADO: EstadoTendencia = MappingProxyType({})
 
-    Dos lecturas, ambas con precios hasta la fecha de la señal: el último precio contra su media de
-    200 ruedas (tendencia larga) y contra su media de 50 (tendencia corta). Con las dos a favor el
-    activo usa el 100% de su parte; con una, el 50%; con ninguna, nada. Lo que no usa va a SHY.
-    Las medias se calculan como en _en_tendencia (suma de cada activo sobre sus precios seguidos).
+
+def _cruces_con_histeresis(ultimo: np.ndarray, media: np.ndarray, previo: np.ndarray) -> np.ndarray:
+    """Sobre (True) o bajo (False) la media, con banda de histéresis.
+
+    Más de 2% por encima: sobre. Más de 2% por debajo: bajo. Dentro de la banda se mantiene la
+    lectura anterior (`previo`), que para un activo sin estado previo es precio >= media.
+    """
+    distancia = ultimo / media - 1.0
+    return np.where(distancia > HISTERESIS, True, np.where(distancia < -HISTERESIS, False, previo))
+
+
+def _exposicion_por_tendencia(
+    ventana: pd.DataFrame, activos: list[str], previo: EstadoTendencia = SIN_ESTADO
+) -> tuple[np.ndarray, dict[str, tuple[bool, bool]]]:
+    """Filtro de tendencia escalonado con memoria: cuánto de su presupuesto usa cada activo (1, 0,5 o 0).
+
+    Dos lecturas con precios hasta la fecha de la señal: el último precio contra su media de 200
+    ruedas y contra su media de 126, cada una con la banda de histéresis de _cruces_con_histeresis.
+    Con las dos a favor el activo usa el 100% de su parte; con una, el 50%; con ninguna, nada.
+    Lo que no usa va a SHY. `previo` es el estado del cierre de mes anterior; devuelve el nuevo.
+    Las medias son suma sobre cantidad, como en _en_tendencia, para no cambiar un bit respecto de pandas.
     """
     if not activos:
-        return np.zeros(0)
+        return np.zeros(0), {}
     valores = ventana[activos].to_numpy()
     filas = np.ascontiguousarray(valores.T)
     larga = filas.sum(axis=1) / len(ventana)
-    corta = np.ascontiguousarray(filas[:, -VENTANA_TENDENCIA_CORTA:]).sum(axis=1) / VENTANA_TENDENCIA_CORTA
+    media = np.ascontiguousarray(filas[:, -VENTANA_TENDENCIA_MEDIA:]).sum(axis=1) / VENTANA_TENDENCIA_MEDIA
     ultimo = valores[-1]
-    return ((ultimo >= larga).astype(float) + (ultimo >= corta).astype(float)) / 2.0
+    sin_estado = [t not in previo for t in activos]
+    previo_larga = np.array([ultimo[i] >= larga[i] if falta else previo[t][0] for i, (t, falta) in enumerate(zip(activos, sin_estado))])
+    previo_media = np.array([ultimo[i] >= media[i] if falta else previo[t][1] for i, (t, falta) in enumerate(zip(activos, sin_estado))])
+    sobre_larga = _cruces_con_histeresis(ultimo, larga, previo_larga)
+    sobre_media = _cruces_con_histeresis(ultimo, media, previo_media)
+    exposicion = (sobre_larga.astype(float) + sobre_media.astype(float)) / 2.0
+    return exposicion, {t: (bool(a), bool(b)) for t, a, b in zip(activos, sobre_larga, sobre_media)}
 
 
 def asignacion_estrategica(max_equity: float) -> dict[str, float]:
@@ -297,9 +324,13 @@ class Lectura(NamedTuple):
     base: np.ndarray
     cov: np.ndarray  # covarianza anualizada de 63 ruedas; 0 donde base es 0
     tendencia: np.ndarray  # exposición por tendencia de cada activo (1, 0,5 o 0); NaN si no tiene historia o es SHY
+    estado: EstadoTendencia = SIN_ESTADO  # memoria del filtro para la lectura siguiente (solo lectura)
 
 
-def _leer_mercado(precios_hasta_t: pd.DataFrame, publicados: pd.Series | None = None) -> Lectura:
+def _leer_mercado(
+    precios_hasta_t: pd.DataFrame, publicados: pd.Series | None = None, previo: EstadoTendencia = SIN_ESTADO
+) -> Lectura:
+    """Lectura al cierre de la última fecha. `previo` es el estado del filtro del cierre de mes anterior."""
     ventana = _ventana_tendencia(precios_hasta_t)
     if pd.isna(ventana[REFUGIO].iloc[-1]):
         raise ValueError(f"No hay precio del activo refugio ({REFUGIO}) en la fecha de cálculo")
@@ -308,9 +339,11 @@ def _leer_mercado(precios_hasta_t: pd.DataFrame, publicados: pd.Series | None = 
     cov = np.zeros((len(UNIVERSO), len(UNIVERSO)))
     tendencia = np.full(len(UNIVERSO), np.nan)
     candidatos = _activos_con_historia(precios_hasta_t, ventana, publicados)
+    estado = dict(previo)  # un activo que hoy no está entre los candidatos conserva su último estado
     if candidatos:
         posiciones = np.array([_POSICION[t] for t in candidatos])
-        exposicion = _exposicion_por_tendencia(ventana, candidatos)
+        exposicion, nuevos = _exposicion_por_tendencia(ventana, candidatos, previo)
+        estado.update(nuevos)
         tendencia[posiciones] = exposicion
         retornos = ventana[candidatos].iloc[-(VENTANA_VOL + 1) :].pct_change(fill_method=None).iloc[1:]
         vol = (retornos.std() * np.sqrt(DIAS_ANIO)).to_numpy()
@@ -324,7 +357,7 @@ def _leer_mercado(precios_hasta_t: pd.DataFrame, publicados: pd.Series | None = 
         if invertidos:
             en_cartera = [_POSICION[t] for t in invertidos]
             cov[np.ix_(en_cartera, en_cartera)] = _covarianza(ventana, invertidos).to_numpy()
-    return Lectura(base, cov, tendencia)
+    return Lectura(base, cov, tendencia, MappingProxyType(estado))
 
 
 def _volatilidad(pesos: np.ndarray, cov: np.ndarray) -> float:
@@ -359,14 +392,16 @@ def calcular_pesos_adaptativos(
 ) -> pd.Series:
     """Pesos objetivo al cierre de la última fecha de `precios_hasta_t`. Suman 1.
 
-    `lectura`, si se pasa, tiene que ser _leer_mercado(precios_hasta_t): sirve para no repetirla.
+    `lectura`, si se pasa, tiene que ser leer_mercado_hoy(precios_hasta_t): sirve para no repetirla.
 
     1. Presupuesto estratégico por clase (asignacion_estrategica): la renta variable recibe su tope
        del perfil; el resto se reparte entre renta fija y alternativos.
     2. Dentro de cada clase, ponderación inversa a la volatilidad de las últimas 63 ruedas entre los
        activos con 200 ruedas de historia.
     3. Filtro de tendencia escalonado: cada activo usa el 100%, el 50% o nada de su parte según su
-       precio esté sobre sus medias de 200 y 50 ruedas (las dos, una o ninguna).
+       precio esté sobre sus medias de 200 y 126 ruedas (las dos, una o ninguna). Cada lectura cambia
+       de lado recién cuando el precio se aleja más de 2% de la media; dentro de esa banda se mantiene
+       la del cierre de mes anterior.
     4. Tope por activo. El excedente no se reparte: va al refugio.
     5. Volatility targeting con la covarianza de 63 ruedas; solo reduce, nunca apalanca.
     6. El remanente va a SHY (al que no se le aplica max_single_asset): es el único refugio defensivo.
@@ -374,7 +409,7 @@ def calcular_pesos_adaptativos(
     limites = _validar_restricciones(constraints)
     _validar_precios(precios_hasta_t)
     if lectura is None:
-        lectura = _leer_mercado(precios_hasta_t)
+        lectura = leer_mercado_hoy(precios_hasta_t)
     return pd.Series(_asignar(lectura, *limites), index=UNIVERSO)
 
 
@@ -544,14 +579,16 @@ def _simular_cartera(
 
 
 def preparar_mercado(precios: pd.DataFrame) -> dict[pd.Timestamp, Lectura]:
-    """La lectura de cada fin de mes, calculada solo con `precios.loc[:t]`.
+    """La lectura de cada fin de mes, calculada solo con `precios.loc[:t]`, en orden cronológico.
 
-    No depende del cliente: sirve para todos los backtests sobre los mismos precios.
+    Cada lectura recibe el estado del filtro de la anterior (la memoria de la histéresis), que a su
+    vez salió de precios anteriores. No depende del cliente: sirve para todos los backtests.
     """
     _validar_precios(precios)
     # Precios publicados de cada activo hasta cada fecha: lo mismo que precios.loc[:t].count(), sin recontar.
     publicados = precios[UNIVERSO].notna().cumsum()
     lecturas = {}
+    estado = SIN_ESTADO
     for t in fechas_de_rebalanceo(precios.index):
         historia = precios.loc[:t]
         hasta_t = publicados.loc[t]
@@ -559,10 +596,33 @@ def preparar_mercado(precios: pd.DataFrame) -> dict[pd.Timestamp, Lectura]:
             ventana = _ventana_tendencia(historia)
             if pd.isna(ventana[REFUGIO].iloc[-1]) or len(_activos_con_historia(historia, ventana, hasta_t)) < MIN_ACTIVOS_INICIO:
                 continue
-        lecturas[t] = _leer_mercado(historia, hasta_t)
+        lecturas[t] = _leer_mercado(historia, hasta_t, estado)
+        estado = lecturas[t].estado
     if not lecturas:
         raise ValueError("No hay historia suficiente para correr el backtest")
     return lecturas
+
+
+def _estado_previo(mercado: Mapping[pd.Timestamp, Lectura], fecha: pd.Timestamp) -> EstadoTendencia:
+    """Estado del filtro en el último cierre de mes anterior a `fecha` (vacío si no hay ninguno)."""
+    previos = [t for t in mercado if t < fecha]
+    return mercado[max(previos)].estado if previos else SIN_ESTADO
+
+
+def leer_mercado_hoy(
+    precios_hasta_t: pd.DataFrame, mercado: Mapping[pd.Timestamp, Lectura] | None = None
+) -> Lectura:
+    """Lectura al cierre de la última fecha, con la memoria del filtro del cierre de mes anterior.
+
+    `mercado`, si se pasa, tiene que ser preparar_mercado() de estos precios (o de unos que los
+    contengan hasta su última fecha). Sin historia suficiente para el backtest, lee sin memoria.
+    """
+    if mercado is None:
+        try:
+            mercado = preparar_mercado(precios_hasta_t)
+        except ValueError:
+            mercado = {}
+    return _leer_mercado(precios_hasta_t, previo=_estado_previo(mercado, precios_hasta_t.index[-1]))
 
 
 def _origen_de_las_ordenes(precios: pd.DataFrame, fechas_senal, rezago: int) -> dict[pd.Timestamp, pd.Timestamp]:
@@ -774,7 +834,7 @@ def precalcular(
             for nombre, s in simulaciones.items()
         },
         regimen=resumen_regimen(precios),
-        lectura_hoy=_leer_mercado(precios),
+        lectura_hoy=leer_mercado_hoy(precios, mercado),
     )
 
 

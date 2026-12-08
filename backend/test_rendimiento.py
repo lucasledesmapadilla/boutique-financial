@@ -70,7 +70,25 @@ def simular_cartera_original(precios, fechas_ejecucion, decidir, costo_bps, diar
     }
 
 
-def leer_mercado_original(precios_hasta_t):
+def lado_original(precio, media, previo):
+    """Sobre (True) o bajo (False) la media, con la banda de histéresis, escrito escalar por escalar."""
+    distancia = precio / media - 1.0
+    if distancia > qe.HISTERESIS:
+        return True
+    if distancia < -qe.HISTERESIS:
+        return False
+    return previo if previo is not None else bool(precio >= media)
+
+
+def escalon_original(serie, previo):
+    """(exposición, estado) de un activo: medias de pandas de 200 y 126 ruedas, cada una con su memoria."""
+    precio = serie.iloc[-1]
+    larga = lado_original(precio, serie.mean(), previo[0] if previo else None)
+    media = lado_original(precio, serie.iloc[-qe.VENTANA_TENDENCIA_MEDIA :].mean(), previo[1] if previo else None)
+    return (float(larga) + float(media)) / 2.0, (larga, media)
+
+
+def leer_mercado_original(precios_hasta_t, previo):
     ventana = qe._ventana_tendencia(precios_hasta_t)
     base = np.zeros(len(qe.UNIVERSO))
     cov = np.zeros((len(qe.UNIVERSO), len(qe.UNIVERSO)))
@@ -85,16 +103,12 @@ def leer_mercado_original(precios_hasta_t):
         else []
     )
     tendencia = np.full(len(qe.UNIVERSO), np.nan)
+    estado = dict(previo)
     if candidatos:
-        # Filtro escalonado, activo por activo y con la media de pandas: precio contra SMA200 y SMA50.
-        exposicion = {
-            t: (
-                float(ventana[t].iloc[-1] >= ventana[t].mean())
-                + float(ventana[t].iloc[-1] >= ventana[t].iloc[-qe.VENTANA_TENDENCIA_CORTA :].mean())
-            )
-            / 2.0
-            for t in candidatos
-        }
+        # Filtro escalonado con memoria, activo por activo y con la media de pandas: SMA200 y SMA126.
+        exposicion = {}
+        for t in candidatos:
+            exposicion[t], estado[t] = escalon_original(ventana[t], previo.get(t))
         retornos = ventana[candidatos].iloc[-(qe.VENTANA_VOL + 1) :].pct_change(fill_method=None).iloc[1:]
         vol = retornos.std() * np.sqrt(qe.DIAS_ANIO)
         for clase in ("renta_variable", "renta_fija", "cobertura"):
@@ -109,7 +123,7 @@ def leer_mercado_original(precios_hasta_t):
         if invertidos:
             posiciones = [qe._POSICION[t] for t in invertidos]
             cov[np.ix_(posiciones, posiciones)] = qe._covarianza(ventana, invertidos).to_numpy()
-    return base, cov, tendencia
+    return base, cov, tendencia, estado
 
 
 def texto(resultado) -> str:
@@ -150,11 +164,18 @@ def test_un_dato_faltante_en_cartera_sigue_siendo_un_error(monkeypatch):
 def test_la_lectura_del_mercado_da_los_mismos_bits(precios):
     mercado = qe.preparar_mercado(precios)
     assert len(mercado) > 40
+    estado = {}  # la memoria del oráculo pasa de un mes al siguiente igual que en el motor
+    cambios_por_memoria = 0
     for fecha, lectura in mercado.items():
-        base, cov, tendencia = leer_mercado_original(precios.loc[:fecha])
+        base, cov, tendencia, nuevo = leer_mercado_original(precios.loc[:fecha], estado)
         assert np.array_equal(lectura.base, base), fecha
         assert np.array_equal(lectura.cov, cov), fecha
         assert np.array_equal(lectura.tendencia, tendencia, equal_nan=True), fecha
+        assert dict(lectura.estado) == nuevo, fecha
+        sin_memoria = leer_mercado_original(precios.loc[:fecha], {})[2]
+        cambios_por_memoria += int(np.nansum(np.abs(sin_memoria - tendencia)) > 0)
+        estado = nuevo
+    assert cambios_por_memoria > 0  # la memoria decide en algún mes: el test la ejercita
 
 
 def test_la_tendencia_usa_la_misma_media_que_pandas():
@@ -174,13 +195,13 @@ def test_la_tendencia_usa_la_misma_media_que_pandas():
     esperado = [t for t in ventana if ventana[t].iloc[-1] >= ventana[t].mean()]
     assert qe._en_tendencia(ventana, list(ventana)) == esperado
     assert qe._en_tendencia(ventana, []) == []
-    corta = ventana.iloc[-qe.VENTANA_TENDENCIA_CORTA :]
-    escalones = [
-        (float(ventana[t].iloc[-1] >= ventana[t].mean()) + float(ventana[t].iloc[-1] >= corta[t].mean())) / 2.0
-        for t in ventana
-    ]
-    assert qe._exposicion_por_tendencia(ventana, list(ventana)).tolist() == escalones
-    assert len(qe._exposicion_por_tendencia(ventana, [])) == 0
+    previos = {t: (bool(rng.integers(2)), bool(rng.integers(2))) for t in list(ventana)[::2]}
+    for previo in ({}, previos):
+        esperado = [escalon_original(ventana[t], previo.get(t)) for t in ventana]
+        exposicion, estado = qe._exposicion_por_tendencia(ventana, list(ventana), previo)
+        assert exposicion.tolist() == [e for e, _ in esperado]
+        assert estado == {t: lados for t, (_, lados) in zip(ventana, esperado)}
+    assert len(qe._exposicion_por_tendencia(ventana, [])[0]) == 0
 
 
 def test_el_precalculo_no_cambia_el_resultado():

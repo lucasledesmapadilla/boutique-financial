@@ -212,7 +212,7 @@ export default function InformeMotor({ datos, idioma }) {
         </div>
         <p className="mt-3 text-[13px] leading-5 text-slate">
           {t.volNota(pct(metricas.volatilidad), pct(datos.restricciones.vol_target, 0))}{' '}
-          {t.otras(numero(metricas.calmar, idioma), pct(metricas.turnover_anual, 0))}
+          {t.otras(numero(metricas.calmar, idioma), pct(metricas.turnover_anual, 0), pct(metricas.turnover_anual / 2, 0))}
         </p>
         <div className="mt-6 space-y-6">
           <GraficoSerie

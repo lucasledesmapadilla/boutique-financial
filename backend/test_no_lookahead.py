@@ -162,19 +162,79 @@ def test_presupuesto_por_clase_filtro_escalonado_y_refugio_en_shy(precios, perfi
         assert pesos[qe.REFUGIO] == pytest.approx(1.0 - pesos[qe.ACTIVOS_RIESGO].sum(), abs=1e-12), fecha
 
 
+def ventana_con_ultimo(**ultimos) -> pd.DataFrame:
+    """200 ruedas planas en 100 y un último precio por activo: las dos medias quedan apenas sobre 100."""
+    return pd.DataFrame(
+        {t: np.r_[np.full(qe.VENTANA_TENDENCIA - 1, 100.0), precio] for t, precio in ultimos.items()},
+        index=pd.bdate_range("2020-01-01", periods=qe.VENTANA_TENDENCIA),
+    )
+
+
 def test_el_filtro_escalonado_da_100_50_o_0():
     fechas = pd.bdate_range("2020-01-01", periods=qe.VENTANA_TENDENCIA)
     sube = np.linspace(100.0, 150.0, qe.VENTANA_TENDENCIA)
     ventana = pd.DataFrame(
         {
-            "las_dos": sube,  # sobre la media de 200 y la de 50
-            "solo_larga": np.r_[sube[:-20], np.full(20, 128.0)],  # sobre la de 200, bajo la de 50
-            "solo_corta": np.r_[np.full(150, 150.0), np.linspace(100.0, 120.0, 50)],  # rebote: bajo la de 200
+            "las_dos": sube,  # bien por encima de la media de 200 y de la de 126
+            "solo_larga": np.r_[np.full(100, 100.0), np.full(99, 130.0), 122.0],  # sobre la de 200, bajo la de 126
+            "solo_media": np.r_[np.full(100, 150.0), np.full(99, 100.0), 125.0],  # sobre la de 126, bajo la de 200
             "ninguna": sube[::-1],
         },
         index=fechas,
     )
-    assert qe._exposicion_por_tendencia(ventana, list(ventana)).tolist() == [1.0, 0.5, 0.5, 0.0]
+    exposicion, estado = qe._exposicion_por_tendencia(ventana, list(ventana))
+    assert exposicion.tolist() == [1.0, 0.5, 0.5, 0.0]
+    assert estado == {"las_dos": (True, True), "solo_larga": (True, False), "solo_media": (False, True), "ninguna": (False, False)}
+
+
+def test_la_histeresis_conserva_la_lectura_dentro_de_la_banda():
+    activos = ["adentro_arriba", "adentro_abajo", "afuera_arriba", "afuera_abajo"]
+    ventana = ventana_con_ultimo(adentro_arriba=101.0, adentro_abajo=99.0, afuera_arriba=104.0, afuera_abajo=96.0)
+    # Sin estado previo, dentro de la banda decide el lado de la media.
+    _, sin_previo = qe._exposicion_por_tendencia(ventana, activos)
+    assert sin_previo == {
+        "adentro_arriba": (True, True),
+        "adentro_abajo": (False, False),
+        "afuera_arriba": (True, True),
+        "afuera_abajo": (False, False),
+    }
+    # Con estado previo opuesto, dentro de la banda se mantiene; fuera de ella, manda el precio.
+    opuesto = {t: (not a, not b) for t, (a, b) in sin_previo.items()}
+    exposicion, estado = qe._exposicion_por_tendencia(ventana, activos, opuesto)
+    assert estado["adentro_arriba"] == (False, False) and estado["adentro_abajo"] == (True, True)
+    assert estado["afuera_arriba"] == (True, True) and estado["afuera_abajo"] == (False, False)
+    assert exposicion.tolist() == [0.0, 1.0, 1.0, 0.0]
+
+
+def test_la_memoria_del_filtro_no_mira_el_futuro(precios):
+    """Cada lectura (y su estado) depende solo de precios hasta su fecha: cortar la historia en T o
+    alterar todo lo posterior a T no cambia nada hasta T, ni lo que se lee al cierre de T."""
+    completo = qe.preparar_mercado(precios)
+    fechas = list(completo)
+    for T in (fechas[len(fechas) // 3], fechas[2 * len(fechas) // 3]):
+        posicion = precios.index.get_loc(T)
+        alterados = precios.copy()
+        alterados.iloc[posicion + 1 :] *= np.linspace(0.5, 1.8, len(precios) - posicion - 1)[:, None]
+        cortado = qe.preparar_mercado(precios.loc[:T])
+        con_otro_futuro = qe.preparar_mercado(alterados)
+        for t in [f for f in fechas if f < T]:
+            for otro in (cortado, con_otro_futuro):
+                assert np.array_equal(otro[t].base, completo[t].base), t
+                assert np.array_equal(otro[t].tendencia, completo[t].tendencia, equal_nan=True), t
+                assert dict(otro[t].estado) == dict(completo[t].estado), t
+        assert dict(con_otro_futuro[T].estado) == dict(completo[T].estado)
+        # Leer en T sin el backtest armado reconstruye la misma memoria que el backtest.
+        hoy = qe.leer_mercado_hoy(precios.loc[:T])
+        assert np.array_equal(hoy.base, completo[T].base) and dict(hoy.estado) == dict(completo[T].estado)
+        assert np.array_equal(qe.leer_mercado_hoy(alterados.loc[:T]).base, hoy.base)
+
+
+def test_los_pesos_de_hoy_usan_la_memoria_del_backtest(precios):
+    restricciones = RESTRICCIONES["agresivo"]
+    señales = qe.simular_walk_forward(precios, restricciones)["pesos_señal"]
+    for t in señales.index[[5, len(señales) // 2, -1]]:
+        pesos = qe.calcular_pesos_adaptativos(precios.loc[:t], restricciones)
+        assert np.array_equal(pesos.to_numpy(), señales.loc[t].to_numpy()), t
 
 
 # --- Banda de no-operación ---------------------------------------------------

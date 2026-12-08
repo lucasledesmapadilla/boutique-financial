@@ -73,23 +73,23 @@ La carpeta [`backend/`](backend/) tiene un motor de *Asset Allocation* dinámico
 
 1. **Presupuesto estratégico por clase:** la renta variable recibe el máximo del perfil (`max_equity`); de lo que queda, un tercio va a alternativos (hasta 10%) y el resto a renta fija.
 2. **Dentro de cada clase**, ponderación inversa a la volatilidad de 63 ruedas entre los ETFs con historia.
-3. **Filtro de tendencia escalonado:** cada ETF usa el 100% de su parte si su precio está sobre sus medias de 200 y de 50 ruedas, el 50% si está sobre una sola y nada si no está sobre ninguna.
+3. **Filtro de tendencia escalonado con histéresis:** cada ETF usa el 100% de su parte si su precio está sobre sus medias de 200 y de 126 ruedas, el 50% si está sobre una sola y nada si no está sobre ninguna. Cada media tiene una banda de ±2%: su lectura cambia de lado recién cuando el precio se aleja más de 2%, y dentro de la banda se mantiene la del cierre de mes anterior. Esa memoria sale de precios hasta ese cierre, así que no introduce datos futuros (`test_la_memoria_del_filtro_no_mira_el_futuro`).
 4. **Topes y volatilidad:** máximo por activo y *volatility targeting* con la covarianza de 63 ruedas, que solo reduce (no hay apalancamiento).
 5. **Remanente defensivo:** todo lo no invertido va a `SHY`. No se reparte entre los demás ETFs.
 
-Antes de diciembre de 2026 la ponderación inversa a la volatilidad corría sobre los 23 activos de riesgo juntos: la renta fija, por ser menos volátil, se llevaba la mitad de la cartera en todos los perfiles, y el perfil agresivo (techo de volatilidad 15%) terminaba con una volatilidad realizada de 7,2%, casi igual que la del moderado. Con el presupuesto por clase, los perfiles se separan:
+Antes de diciembre de 2026 la ponderación inversa a la volatilidad corría sobre los 23 activos de riesgo juntos: la renta fija, por ser menos volátil, se llevaba la mitad de la cartera en todos los perfiles, y el perfil agresivo (techo de volatilidad 15%) terminaba con una volatilidad realizada de 7,2%, casi igual que la del moderado. Con el presupuesto por clase, los perfiles se separan. La primera versión del filtro escalonado usaba la media de 50 ruedas sin banda y rotaba 342% anual en el perfil agresivo (compras + ventas); con la media de 126 y la histéresis bajó a 187%, con mejor Sharpe:
 
-| Perfil (techo de volatilidad) | CAGR | Volatilidad realizada | Sharpe | Máx. caída | 2008 | COVID 2020 | 2022 |
-|---|---|---|---|---|---|---|---|
-| Conservador (6%) | 4,0% | 4,2% | 0,55 | −9,6% | +6,6% | −3,0% | −7,6% |
-| Moderado (10%) | 5,3% | 6,0% | 0,56 | −11,3% | −0,1% | −3,4% | −9,2% |
-| Agresivo (15%) | 6,8% | 8,4% | 0,58 | −13,3% | −4,3% | −4,3% | −9,9% |
-| 60/40 (SPY/IEF) | 8,2% | 10,6% | 0,60 | −32,6% | −24,1% | −9,4% | −17,1% |
-| SPY | 10,9% | 18,8% | 0,53 | −55,2% | −46,0% | −19,4% | −17,7% |
+| Perfil (techo de volatilidad) | CAGR | Volatilidad realizada | Sharpe | Máx. caída | 2008 | COVID 2020 | 2022 | Rotación anual |
+|---|---|---|---|---|---|---|---|---|
+| Conservador (6%) | 4,4% | 4,4% | 0,63 | −8,5% | +5,9% | −2,4% | −6,4% | 151% |
+| Moderado (10%) | 5,9% | 6,2% | 0,65 | −9,8% | +1,5% | −4,2% | −5,7% | 154% |
+| Agresivo (15%) | 7,5% | 8,8% | 0,63 | −14,3% | −5,2% | −4,7% | −5,3% | 187% |
+| 60/40 (SPY/IEF) | 8,2% | 10,6% | 0,60 | −32,6% | −24,1% | −9,4% | −17,1% | 25% |
+| SPY | 10,9% | 18,8% | 0,53 | −55,2% | −46,0% | −19,4% | −17,7% | 4% |
 
-Backtest del 31/07/2002 al 07/12/2026, con costos. La volatilidad realizada queda por debajo del techo porque el filtro de tendencia pasa a `SHY` justamente en los períodos más volátiles: aun sin ningún filtro, con el tope de 85% en renta variable y sin apalancamiento, el perfil agresivo no pasaría de 11,3%. Llegar a 15% exigiría apalancarse o sacar el filtro, y ninguna de las dos cosas se hizo.
+Backtest del 31/07/2002 al 07/12/2026, con costos de 0,10% sobre lo operado. La rotación suma compras y ventas (contando un solo lado es la mitad: 94% en el agresivo), e incluye la contrapartida en `SHY` de cada cambio en los activos de riesgo. La volatilidad realizada queda por debajo del techo porque el filtro de tendencia pasa a `SHY` justamente en los períodos más volátiles: aun sin ningún filtro, con el tope de 85% en renta variable y sin apalancamiento, el perfil agresivo no pasaría de 11,3%. Llegar a 15% exigiría apalancarse o sacar el filtro, y ninguna de las dos cosas se hizo.
 
-**Por qué 2008 y 2022 no se parecen.** En 2008 la renta variable cayó mientras el Tesoro de EE.UU. subía (huida hacia la calidad): el filtro llevó las acciones a `SHY` y los bonos largos siguieron en tendencia, así que la parte de renta fija amortiguó. En 2022 cayeron juntos acciones y bonos por la suba de tasas: el filtro sacó a los dos, pero con uno a tres meses de rezago, y los rebotes de abril y agosto hicieron entrar y salir la renta variable. Ese mismo año la cartera llegó a estar 100% en `SHY` (octubre de 2022): el refugio ante señales bajistas es solo liquidez de corto plazo, nunca bonos largos.
+**Por qué 2008 y 2022 no se parecen.** En 2008 la renta variable cayó mientras el Tesoro de EE.UU. subía (huida hacia la calidad): el filtro llevó las acciones a `SHY` y los bonos largos siguieron en tendencia, así que la parte de renta fija amortiguó. En 2022 cayeron juntos acciones y bonos por la suba de tasas: el filtro sacó a los dos, aunque con uno a tres meses de rezago. La renta fija quedó en cero desde mayo, y la histéresis evitó volver a comprar renta variable con el rebote del verano: de julio a octubre la cartera estuvo más de 90% en `SHY`. El refugio ante señales bajistas es solo liquidez de corto plazo, nunca bonos largos.
 
 Desde la raíz del proyecto (PowerShell, con Python 3.13):
 
