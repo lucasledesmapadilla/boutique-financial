@@ -139,6 +139,44 @@ def test_los_pesos_respetan_las_restricciones(precios, perfil):
             assert precios[ticker].loc[: con_peso[0]].count() >= qe.VENTANA_TENDENCIA
 
 
+@pytest.mark.parametrize("perfil", RESTRICCIONES)
+def test_presupuesto_por_clase_filtro_escalonado_y_refugio_en_shy(precios, perfil):
+    """Cada clase usa como mucho su presupuesto estratégico, un activo bajista (0%) no tiene peso
+    y todo lo no invertido queda en SHY. La fórmula exacta la verifica test_rendimiento.py."""
+    restricciones = RESTRICCIONES[perfil]
+    presupuesto = qe.asignacion_estrategica(restricciones["max_equity"])
+    assert sum(presupuesto.values()) == pytest.approx(1.0)
+    assert presupuesto["liquidez"] == 0 and min(presupuesto.values()) >= 0
+    mercado = qe.preparar_mercado(precios)
+    clases = pd.Series(qe.CLASES)
+    tolerancia = 1e-12
+    for fecha, lectura in mercado.items():
+        pesos = pd.Series(qe._asignar(lectura, *qe._validar_restricciones(restricciones)), index=qe.UNIVERSO)
+        por_clase = pesos.groupby(clases).sum()
+        for clase in ("renta_variable", "renta_fija", "cobertura"):
+            assert por_clase[clase] <= presupuesto[clase] + tolerancia, (fecha, clase)
+        tendencia = pd.Series(lectura.tendencia, index=qe.UNIVERSO)
+        assert set(tendencia.dropna().unique()) <= {0.0, 0.5, 1.0}
+        assert (pesos[tendencia == 0] == 0).all(), fecha
+        assert (pesos[tendencia.isna() & (pesos.index != qe.REFUGIO)] == 0).all(), fecha
+        assert pesos[qe.REFUGIO] == pytest.approx(1.0 - pesos[qe.ACTIVOS_RIESGO].sum(), abs=1e-12), fecha
+
+
+def test_el_filtro_escalonado_da_100_50_o_0():
+    fechas = pd.bdate_range("2020-01-01", periods=qe.VENTANA_TENDENCIA)
+    sube = np.linspace(100.0, 150.0, qe.VENTANA_TENDENCIA)
+    ventana = pd.DataFrame(
+        {
+            "las_dos": sube,  # sobre la media de 200 y la de 50
+            "solo_larga": np.r_[sube[:-20], np.full(20, 128.0)],  # sobre la de 200, bajo la de 50
+            "solo_corta": np.r_[np.full(150, 150.0), np.linspace(100.0, 120.0, 50)],  # rebote: bajo la de 200
+            "ninguna": sube[::-1],
+        },
+        index=fechas,
+    )
+    assert qe._exposicion_por_tendencia(ventana, list(ventana)).tolist() == [1.0, 0.5, 0.5, 0.0]
+
+
 # --- Banda de no-operación ---------------------------------------------------
 
 

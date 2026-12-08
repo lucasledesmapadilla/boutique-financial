@@ -51,6 +51,13 @@ BANDA_NO_OPERACION = 0.05  # un cambio de peso menor a esto no se opera
 TOLERANCIA = 1e-12  # holgura numérica al comparar contra los topes
 MIN_ACTIVOS_INICIO = 5  # el backtest arranca cuando hay al menos 5 activos de riesgo con historia
 REZAGO = 1  # ruedas entre la señal (cierre de t) y la operación
+VENTANA_TENDENCIA_CORTA = 50  # segunda lectura del filtro de tendencia escalonado
+# Presupuesto estratégico fuera de la renta variable: un tercio a alternativos, hasta 10%; el resto a renta fija.
+FRACCION_ALTERNATIVOS = 1 / 3
+TOPE_ALTERNATIVOS = 0.10
+_MASCARAS_CLASE_RIESGO = [
+    np.array([CLASES[t] == clase for t in UNIVERSO]) for clase in ("renta_variable", "renta_fija", "cobertura")
+]
 
 # Carteras de referencia: pesos fijos, rebalanceados en las mismas fechas que la estrategia.
 BENCHMARKS = {
@@ -240,11 +247,56 @@ def _volatilidad_ex_ante(pesos: pd.Series, cov: pd.DataFrame) -> float:
     return float(np.sqrt(max(valores @ cov.to_numpy() @ valores, 0.0)))
 
 
+def _exposicion_por_tendencia(ventana: pd.DataFrame, activos: list[str]) -> np.ndarray:
+    """Filtro de tendencia escalonado: cuánto de su presupuesto puede usar cada activo (1, 0,5 o 0).
+
+    Dos lecturas, ambas con precios hasta la fecha de la señal: el último precio contra su media de
+    200 ruedas (tendencia larga) y contra su media de 50 (tendencia corta). Con las dos a favor el
+    activo usa el 100% de su parte; con una, el 50%; con ninguna, nada. Lo que no usa va a SHY.
+    Las medias se calculan como en _en_tendencia (suma de cada activo sobre sus precios seguidos).
+    """
+    if not activos:
+        return np.zeros(0)
+    valores = ventana[activos].to_numpy()
+    filas = np.ascontiguousarray(valores.T)
+    larga = filas.sum(axis=1) / len(ventana)
+    corta = np.ascontiguousarray(filas[:, -VENTANA_TENDENCIA_CORTA:]).sum(axis=1) / VENTANA_TENDENCIA_CORTA
+    ultimo = valores[-1]
+    return ((ultimo >= larga).astype(float) + (ultimo >= corta).astype(float)) / 2.0
+
+
+def asignacion_estrategica(max_equity: float) -> dict[str, float]:
+    """Presupuesto de cada clase de activo para el perfil: el objetivo antes del filtro de tendencia.
+
+    La renta variable recibe todo su tope (max_equity). De lo que queda, un tercio va a activos
+    alternativos, con un máximo de 10%, y el resto a renta fija. La liquidez no tiene presupuesto
+    propio: es lo que el filtro de tendencia y el control de volatilidad dejan sin invertir.
+    """
+    alternativos = min(TOPE_ALTERNATIVOS, (1.0 - max_equity) * FRACCION_ALTERNATIVOS)
+    return {
+        "renta_variable": max_equity,
+        "renta_fija": 1.0 - max_equity - alternativos,
+        "cobertura": alternativos,
+        "liquidez": 0.0,
+    }
+
+
+@lru_cache(maxsize=64)
+def _presupuesto_por_activo(max_equity: float) -> np.ndarray:
+    presupuesto = asignacion_estrategica(max_equity)
+    por_activo = np.array([presupuesto[CLASES[t]] for t in UNIVERSO])
+    por_activo.flags.writeable = False
+    return por_activo
+
+
 class Lectura(NamedTuple):
     """Lo que dice el mercado al cierre de una fecha, antes de los límites de cada cliente."""
 
-    base: np.ndarray  # pesos inversos a la volatilidad sobre UNIVERSO; 0 fuera de tendencia
+    # Parte del presupuesto de su clase que le toca a cada activo: inversa a la volatilidad entre los
+    # activos de su clase con historia, multiplicada por la exposición de tendencia. Suma 1 o menos por clase.
+    base: np.ndarray
     cov: np.ndarray  # covarianza anualizada de 63 ruedas; 0 donde base es 0
+    tendencia: np.ndarray  # exposición por tendencia de cada activo (1, 0,5 o 0); NaN si no tiene historia o es SHY
 
 
 def _leer_mercado(precios_hasta_t: pd.DataFrame, publicados: pd.Series | None = None) -> Lectura:
@@ -254,35 +306,52 @@ def _leer_mercado(precios_hasta_t: pd.DataFrame, publicados: pd.Series | None = 
 
     base = np.zeros(len(UNIVERSO))
     cov = np.zeros((len(UNIVERSO), len(UNIVERSO)))
+    tendencia = np.full(len(UNIVERSO), np.nan)
     candidatos = _activos_con_historia(precios_hasta_t, ventana, publicados)
-    en_tendencia = _en_tendencia(ventana, candidatos)
-    if en_tendencia:
-        retornos = ventana[en_tendencia].iloc[-(VENTANA_VOL + 1) :].pct_change(fill_method=None).iloc[1:]
-        vol = retornos.std() * np.sqrt(DIAS_ANIO)
-        vol = vol[vol > 0]
-        if not vol.empty:
-            posiciones = [_POSICION[t] for t in vol.index]
-            inversa = 1.0 / vol.to_numpy()
-            base[posiciones] = inversa / inversa.sum()
-            cov[np.ix_(posiciones, posiciones)] = _covarianza(ventana, list(vol.index)).to_numpy()
-    return Lectura(base, cov)
+    if candidatos:
+        posiciones = np.array([_POSICION[t] for t in candidatos])
+        exposicion = _exposicion_por_tendencia(ventana, candidatos)
+        tendencia[posiciones] = exposicion
+        retornos = ventana[candidatos].iloc[-(VENTANA_VOL + 1) :].pct_change(fill_method=None).iloc[1:]
+        vol = (retornos.std() * np.sqrt(DIAS_ANIO)).to_numpy()
+        inversa = np.where(vol > 0, 1.0 / np.where(vol > 0, vol, 1.0), 0.0)
+        for mascara in _MASCARAS_CLASE_RIESGO:
+            de_la_clase = mascara[posiciones]
+            total = inversa[de_la_clase].sum()
+            if total > 0:
+                base[posiciones[de_la_clase]] = inversa[de_la_clase] / total * exposicion[de_la_clase]
+        invertidos = [t for t in candidatos if base[_POSICION[t]] > 0]
+        if invertidos:
+            en_cartera = [_POSICION[t] for t in invertidos]
+            cov[np.ix_(en_cartera, en_cartera)] = _covarianza(ventana, invertidos).to_numpy()
+    return Lectura(base, cov, tendencia)
 
 
 def _volatilidad(pesos: np.ndarray, cov: np.ndarray) -> float:
     return float(np.sqrt(max(pesos @ cov @ pesos, 0.0)))
 
 
-def _asignar(lectura: Lectura, vol_target: float, max_equity: float, max_single: float) -> np.ndarray:
-    """Aplica los límites de un cliente a la lectura del mercado."""
-    pesos = np.minimum(lectura.base, max_single)
+def _asignar_con_detalle(
+    lectura: Lectura, vol_target: float, max_equity: float, max_single: float
+) -> tuple[np.ndarray, float]:
+    """Pesos del cliente y el factor que aplicó el control de volatilidad (1 si no recortó)."""
+    pesos = lectura.base * _presupuesto_por_activo(max_equity)
+    pesos = np.minimum(pesos, max_single)
     total_equity = pesos[_ES_RENTA_VARIABLE].sum()
-    if total_equity > max_equity:
+    if total_equity > max_equity:  # por construcción no pasa; queda como resguardo
         pesos[_ES_RENTA_VARIABLE] *= max_equity / total_equity
+    factor = 1.0
     vol_cartera = _volatilidad(pesos, lectura.cov)
     if vol_cartera > vol_target:
-        pesos *= vol_target / vol_cartera
+        factor = vol_target / vol_cartera
+        pesos *= factor
     pesos[_POSICION[REFUGIO]] = max(1.0 - pesos[_ES_RIESGO].sum(), 0.0)
-    return pesos
+    return pesos, factor
+
+
+def _asignar(lectura: Lectura, vol_target: float, max_equity: float, max_single: float) -> np.ndarray:
+    """Aplica los límites de un cliente a la lectura del mercado."""
+    return _asignar_con_detalle(lectura, vol_target, max_equity, max_single)[0]
 
 
 def calcular_pesos_adaptativos(
@@ -292,12 +361,15 @@ def calcular_pesos_adaptativos(
 
     `lectura`, si se pasa, tiene que ser _leer_mercado(precios_hasta_t): sirve para no repetirla.
 
-    1. Tendencia: queda afuera todo activo por debajo de su SMA de 200 ruedas
-       (o que todavía no tiene 200 ruedas de historia).
-    2. Ponderación inversa a la volatilidad de las últimas 63 ruedas.
-    3. Tope por activo y tope de renta variable. El excedente no se reparte: va al refugio.
-    4. Volatility targeting con la covarianza de 63 ruedas; solo reduce, nunca apalanca.
-    5. El remanente va a SHY (al que no se le aplica max_single_asset).
+    1. Presupuesto estratégico por clase (asignacion_estrategica): la renta variable recibe su tope
+       del perfil; el resto se reparte entre renta fija y alternativos.
+    2. Dentro de cada clase, ponderación inversa a la volatilidad de las últimas 63 ruedas entre los
+       activos con 200 ruedas de historia.
+    3. Filtro de tendencia escalonado: cada activo usa el 100%, el 50% o nada de su parte según su
+       precio esté sobre sus medias de 200 y 50 ruedas (las dos, una o ninguna).
+    4. Tope por activo. El excedente no se reparte: va al refugio.
+    5. Volatility targeting con la covarianza de 63 ruedas; solo reduce, nunca apalanca.
+    6. El remanente va a SHY (al que no se le aplica max_single_asset): es el único refugio defensivo.
     """
     limites = _validar_restricciones(constraints)
     _validar_precios(precios_hasta_t)
@@ -720,7 +792,7 @@ def run_backtest(
     mismos precios (con este costo): el resultado es el mismo, solo que no se repite lo común.
     Quien lo reciba no debe modificar las listas y los diccionarios que comparten los resultados.
     """
-    _validar_restricciones(constraints)
+    limites = _validar_restricciones(constraints)
     if mercado is None:
         mercado = preparar_mercado(precios)
     if precalculo is None or precalculo.costo_bps != costo_bps:
@@ -736,6 +808,8 @@ def run_backtest(
 
     pesos_hoy = calcular_pesos_adaptativos(precios, constraints, lectura=precalculo.lectura_hoy)
     por_clase = pesos_hoy.groupby(pd.Series(CLASES)).sum()
+    _, recorte_hoy = _asignar_con_detalle(precalculo.lectura_hoy, *limites)
+    tendencia_hoy = precalculo.lectura_hoy.tendencia
 
     return {
         "periodo": {"inicio": equity.index[0].date().isoformat(), "fin": equity.index[-1].date().isoformat()},
@@ -745,6 +819,13 @@ def run_backtest(
         "pesos_hoy": {t: float(pesos_hoy[t]) for t in UNIVERSO},
         "clases": CLASES,
         "pesos_por_clase": {c: float(por_clase[c]) for c in dict.fromkeys(CLASES.values())},
+        # Objetivo por perfil (antes del filtro de tendencia) y lo que explica la diferencia con hoy.
+        "asignacion_estrategica": asignacion_estrategica(limites[1]),
+        "tendencia_hoy": {
+            t: None if np.isnan(tendencia_hoy[_POSICION[t]]) else float(tendencia_hoy[_POSICION[t]])
+            for t in ACTIVOS_RIESGO
+        },
+        "recorte_volatilidad_hoy": float(recorte_hoy),
         "series": {"fechas": precalculo.fechas, **_series(simulacion)},
         # Mismas fechas que series["fechas"].
         "benchmarks": {nombre: dict(referencia) for nombre, referencia in precalculo.referencias.items()},

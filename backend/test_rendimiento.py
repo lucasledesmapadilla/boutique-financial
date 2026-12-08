@@ -84,17 +84,32 @@ def leer_mercado_original(precios_hasta_t):
         if len(ventana) >= qe.VENTANA_TENDENCIA
         else []
     )
-    en_tendencia = [t for t in candidatos if ventana[t].iloc[-1] >= ventana[t].mean()]
-    if en_tendencia:
-        retornos = ventana[en_tendencia].iloc[-(qe.VENTANA_VOL + 1) :].pct_change(fill_method=None).iloc[1:]
+    tendencia = np.full(len(qe.UNIVERSO), np.nan)
+    if candidatos:
+        # Filtro escalonado, activo por activo y con la media de pandas: precio contra SMA200 y SMA50.
+        exposicion = {
+            t: (
+                float(ventana[t].iloc[-1] >= ventana[t].mean())
+                + float(ventana[t].iloc[-1] >= ventana[t].iloc[-qe.VENTANA_TENDENCIA_CORTA :].mean())
+            )
+            / 2.0
+            for t in candidatos
+        }
+        retornos = ventana[candidatos].iloc[-(qe.VENTANA_VOL + 1) :].pct_change(fill_method=None).iloc[1:]
         vol = retornos.std() * np.sqrt(qe.DIAS_ANIO)
-        vol = vol[vol > 0]
-        if not vol.empty:
-            posiciones = [qe._POSICION[t] for t in vol.index]
-            inversa = 1.0 / vol.to_numpy()
-            base[posiciones] = inversa / inversa.sum()
-            cov[np.ix_(posiciones, posiciones)] = qe._covarianza(ventana, list(vol.index)).to_numpy()
-    return base, cov
+        for clase in ("renta_variable", "renta_fija", "cobertura"):
+            de_la_clase = [t for t in candidatos if qe.CLASES[t] == clase and vol[t] > 0]
+            if de_la_clase:
+                inversa = 1.0 / vol[de_la_clase].to_numpy()
+                for t, parte in zip(de_la_clase, inversa / inversa.sum()):
+                    base[qe._POSICION[t]] = parte * exposicion[t]
+        for t in candidatos:
+            tendencia[qe._POSICION[t]] = exposicion[t]
+        invertidos = [t for t in candidatos if base[qe._POSICION[t]] > 0]
+        if invertidos:
+            posiciones = [qe._POSICION[t] for t in invertidos]
+            cov[np.ix_(posiciones, posiciones)] = qe._covarianza(ventana, invertidos).to_numpy()
+    return base, cov, tendencia
 
 
 def texto(resultado) -> str:
@@ -136,9 +151,10 @@ def test_la_lectura_del_mercado_da_los_mismos_bits(precios):
     mercado = qe.preparar_mercado(precios)
     assert len(mercado) > 40
     for fecha, lectura in mercado.items():
-        base, cov = leer_mercado_original(precios.loc[:fecha])
+        base, cov, tendencia = leer_mercado_original(precios.loc[:fecha])
         assert np.array_equal(lectura.base, base), fecha
         assert np.array_equal(lectura.cov, cov), fecha
+        assert np.array_equal(lectura.tendencia, tendencia, equal_nan=True), fecha
 
 
 def test_la_tendencia_usa_la_misma_media_que_pandas():
@@ -158,6 +174,13 @@ def test_la_tendencia_usa_la_misma_media_que_pandas():
     esperado = [t for t in ventana if ventana[t].iloc[-1] >= ventana[t].mean()]
     assert qe._en_tendencia(ventana, list(ventana)) == esperado
     assert qe._en_tendencia(ventana, []) == []
+    corta = ventana.iloc[-qe.VENTANA_TENDENCIA_CORTA :]
+    escalones = [
+        (float(ventana[t].iloc[-1] >= ventana[t].mean()) + float(ventana[t].iloc[-1] >= corta[t].mean())) / 2.0
+        for t in ventana
+    ]
+    assert qe._exposicion_por_tendencia(ventana, list(ventana)).tolist() == escalones
+    assert len(qe._exposicion_por_tendencia(ventana, [])) == 0
 
 
 def test_el_precalculo_no_cambia_el_resultado():

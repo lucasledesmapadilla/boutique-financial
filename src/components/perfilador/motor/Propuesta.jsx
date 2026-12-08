@@ -3,7 +3,7 @@ import { capitalElegido, formatoFechaHora } from '../../../data/ficha.js'
 import { PERFILES, PREGUNTAS } from '../../../data/perfilador.js'
 import { fechaCorta, numero, porcentaje } from './formatos.js'
 import TablaStress from './TablaStress.jsx'
-import { describir, filasMetricas, pesoVisible, repartirCartera, TEXTOS } from './textos.js'
+import { CARTERAS, COLOR_CARTERA, describir, explicarTactica, filasMetricas, nombresCarteras, pesoVisible, repartirCartera, TEXTOS } from './textos.js'
 
 const TEXTOS_PROPUESTA = {
   es: {
@@ -39,7 +39,7 @@ const columna = 'py-1 font-normal uppercase tracking-[0.06em] text-slate'
 
 function Bloque({ nombre, children }) {
   return (
-    <section className="mt-3 break-inside-avoid">
+    <section className="mt-2.5 break-inside-avoid">
       <h2 className={tituloBloque}>{nombre}</h2>
       {children}
     </section>
@@ -67,6 +67,14 @@ export default function Propuesta({ datos, idioma }) {
   const { metricas, benchmarks, periodo, stress_tests: crisis } = resultado
   const textos = describir(datos, idioma)
   const cartera = repartirCartera(resultado)
+  const tactica = explicarTactica(resultado, idioma)
+  const nombres = nombresCarteras(t)
+  const metricasDe = { estrategia: metricas, '60_40': benchmarks['60_40'].metricas, spy: benchmarks.spy.metricas }
+  const porClase = (pesos) =>
+    Object.entries(pesos)
+      .filter(([, peso]) => peso > 0.0005)
+      .map(([clase, peso]) => `${t.clasesCortas[clase]} ${porcentaje(peso, idioma, 0)}`)
+      .join(' · ')
   const perfil = PERFILES[idioma].find((x) => x.id === restricciones.perfil)
   const fecha = (f) => fechaCorta(f, idioma)
   const formatear = (v, tipo) => {
@@ -116,6 +124,15 @@ export default function Propuesta({ datos, idioma }) {
       </Bloque>
 
       <Bloque nombre={`${t.division} · ${t.alCierre(fecha(resultado.fecha_pesos))}`}>
+        {tactica && (
+          <div className="mb-1.5">
+            <p>
+              <strong>{t.estrategica}:</strong> {porClase(resultado.asignacion_estrategica)}.{' '}
+              <strong>{t.tactica}:</strong> {porClase(resultado.pesos_por_clase)}.
+            </p>
+            <p className="text-slate">{tactica.frase}</p>
+          </div>
+        )}
         {/* Cuatro columnas: aun con los 24 ETFs en cartera la propuesta sigue entrando en una hoja. */}
         <ul className="columns-4 gap-4 tabular-nums">
           {cartera.conPeso.map(({ etf, peso, clase }) => (
@@ -138,16 +155,25 @@ export default function Propuesta({ datos, idioma }) {
           <thead>
             <tr className="border-b border-sand text-[9.5px]">
               <th scope="col" className={`${columna} text-left`}>{p.metrica}</th>
-              <th scope="col" className={`${columna} text-right`}>{t.estrategia}</th>
-              <th scope="col" className={`${columna} text-right`}>{t.bench}</th>
+              {CARTERAS.map((c) => (
+                <th key={c} scope="col" className={`${columna} text-right`}>
+                  <span className="inline-flex items-center gap-1">
+                    <span aria-hidden="true" className="size-2 shrink-0 rounded-[2px]" style={{ background: COLOR_CARTERA[c] }} />
+                    {nombres[c]}
+                  </span>
+                </th>
+              ))}
             </tr>
           </thead>
           <tbody>
             {filasMetricas(t).map(([fila, clave, tipo]) => (
               <tr key={clave} className="border-b border-sand">
                 <th scope="row" className="py-px text-left font-normal">{fila}</th>
-                <td className="py-px text-right font-bold">{formatear(metricas[clave], tipo)}</td>
-                <td className="py-px text-right">{formatear(benchmarks['60_40'].metricas[clave], tipo)}</td>
+                {CARTERAS.map((c) => (
+                  <td key={c} className={`py-px text-right ${c === 'estrategia' ? 'font-bold' : ''}`}>
+                    {formatear(metricasDe[c][clave], tipo)}
+                  </td>
+                ))}
               </tr>
             ))}
           </tbody>
@@ -157,7 +183,7 @@ export default function Propuesta({ datos, idioma }) {
       {crisis.length > 0 && (
         <Bloque nombre={t.stress}>
           <TablaStress episodios={crisis} idioma={idioma} compacta />
-          <p className="mt-1 text-slate">{t.stressNota}</p>
+          <p className="mt-1 text-slate">{t.stressNotaTabla}</p>
         </Bloque>
       )}
 

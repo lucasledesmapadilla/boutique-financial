@@ -67,7 +67,29 @@ Fotos de [Unsplash](https://unsplash.com/), de uso libre bajo la [Licencia de Un
 
 ## 📈 Motor cuantitativo (backend opcional)
 
-La carpeta [`backend/`](backend/) tiene un motor de *Asset Allocation* dinámico (filtro de tendencia, ponderación inversa a la volatilidad y *volatility targeting*) con backtest walk-forward, expuesto con **FastAPI + SQLite**. Evalúa 24 ETFs de renta variable, renta fija, activos alternativos y liquidez (`SHY` como único refugio); cada uno entra recién cuando junta 200 ruedas de historia propia, sin rellenar hacia atrás. El rebalanceo es mensual, con una banda de no-operación de 5 puntos de peso para las posiciones abiertas (entradas y salidas se ejecutan siempre), y se compara contra un 60/40 (SPY/IEF) y contra el SPY, incluido un stress test en las crisis de 2008, 2020 y 2022. Con la API corriendo en local, la *Vista del Asesor* suma la asignación sugerida, los gráficos contra el 60/40, la propuesta en PDF y el listado de clientes (protegido con clave). El sitio publicado funciona sin backend.
+La carpeta [`backend/`](backend/) tiene un motor de *Asset Allocation* dinámico (presupuesto por clase según el perfil, filtro de tendencia escalonado, ponderación inversa a la volatilidad y *volatility targeting*) con backtest walk-forward, expuesto con **FastAPI + SQLite**. Evalúa 24 ETFs de renta variable, renta fija, activos alternativos y liquidez (`SHY` como único refugio); cada uno entra recién cuando junta 200 ruedas de historia propia, sin rellenar hacia atrás. El rebalanceo es mensual, con una banda de no-operación de 5 puntos de peso para las posiciones abiertas (entradas y salidas se ejecutan siempre), y se compara contra un 60/40 (SPY/IEF) y contra el SPY, incluido un stress test en las crisis de 2008, 2020 y 2022. Con la API corriendo en local, la *Vista del Asesor* suma la asignación estratégica (objetivo del perfil) y la táctica (la de hoy), la comparación contra el 60/40 y el SPY, el stress test, la propuesta en PDF y el listado de clientes (protegido con clave). El sitio publicado funciona sin backend.
+
+### Cómo arma la cartera
+
+1. **Presupuesto estratégico por clase:** la renta variable recibe el máximo del perfil (`max_equity`); de lo que queda, un tercio va a alternativos (hasta 10%) y el resto a renta fija.
+2. **Dentro de cada clase**, ponderación inversa a la volatilidad de 63 ruedas entre los ETFs con historia.
+3. **Filtro de tendencia escalonado:** cada ETF usa el 100% de su parte si su precio está sobre sus medias de 200 y de 50 ruedas, el 50% si está sobre una sola y nada si no está sobre ninguna.
+4. **Topes y volatilidad:** máximo por activo y *volatility targeting* con la covarianza de 63 ruedas, que solo reduce (no hay apalancamiento).
+5. **Remanente defensivo:** todo lo no invertido va a `SHY`. No se reparte entre los demás ETFs.
+
+Antes de diciembre de 2026 la ponderación inversa a la volatilidad corría sobre los 23 activos de riesgo juntos: la renta fija, por ser menos volátil, se llevaba la mitad de la cartera en todos los perfiles, y el perfil agresivo (techo de volatilidad 15%) terminaba con una volatilidad realizada de 7,2%, casi igual que la del moderado. Con el presupuesto por clase, los perfiles se separan:
+
+| Perfil (techo de volatilidad) | CAGR | Volatilidad realizada | Sharpe | Máx. caída | 2008 | COVID 2020 | 2022 |
+|---|---|---|---|---|---|---|---|
+| Conservador (6%) | 4,0% | 4,2% | 0,55 | −9,6% | +6,6% | −3,0% | −7,6% |
+| Moderado (10%) | 5,3% | 6,0% | 0,56 | −11,3% | −0,1% | −3,4% | −9,2% |
+| Agresivo (15%) | 6,8% | 8,4% | 0,58 | −13,3% | −4,3% | −4,3% | −9,9% |
+| 60/40 (SPY/IEF) | 8,2% | 10,6% | 0,60 | −32,6% | −24,1% | −9,4% | −17,1% |
+| SPY | 10,9% | 18,8% | 0,53 | −55,2% | −46,0% | −19,4% | −17,7% |
+
+Backtest del 31/07/2002 al 07/12/2026, con costos. La volatilidad realizada queda por debajo del techo porque el filtro de tendencia pasa a `SHY` justamente en los períodos más volátiles: aun sin ningún filtro, con el tope de 85% en renta variable y sin apalancamiento, el perfil agresivo no pasaría de 11,3%. Llegar a 15% exigiría apalancarse o sacar el filtro, y ninguna de las dos cosas se hizo.
+
+**Por qué 2008 y 2022 no se parecen.** En 2008 la renta variable cayó mientras el Tesoro de EE.UU. subía (huida hacia la calidad): el filtro llevó las acciones a `SHY` y los bonos largos siguieron en tendencia, así que la parte de renta fija amortiguó. En 2022 cayeron juntos acciones y bonos por la suba de tasas: el filtro sacó a los dos, pero con uno a tres meses de rezago, y los rebotes de abril y agosto hicieron entrar y salir la renta variable. Ese mismo año la cartera llegó a estar 100% en `SHY` (octubre de 2022): el refugio ante señales bajistas es solo liquidez de corto plazo, nunca bonos largos.
 
 Desde la raíz del proyecto (PowerShell, con Python 3.13):
 
