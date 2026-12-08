@@ -162,6 +162,41 @@ def test_presupuesto_por_clase_filtro_escalonado_y_refugio_en_shy(precios, perfi
         assert pesos[qe.REFUGIO] == pytest.approx(1.0 - pesos[qe.ACTIVOS_RIESGO].sum(), abs=1e-12), fecha
 
 
+def restricciones_de(perfil: str) -> dict:
+    return next(
+        {"vol_target": vol, "max_equity": equity, "max_single_asset": single}
+        for _, nombre, vol, equity, single in qe.PERFILES
+        if nombre == perfil
+    )
+
+
+@pytest.mark.parametrize("perfil", [nombre for _, nombre, *_ in qe.PERFILES])
+def test_ninguna_posicion_de_riesgo_queda_debajo_del_piso(precios, perfil):
+    """En la señal, en lo operado en cada rebalanceo y en la cartera de hoy, cada activo de riesgo
+    tiene 0 o al menos el piso operativo de 2%; lo que no llega está en SHY."""
+    restricciones = restricciones_de(perfil)
+    simulacion = qe.simular_walk_forward(precios, restricciones)
+    hoy = qe.calcular_pesos_adaptativos(precios, restricciones).to_frame().T
+    for nombre, pesos in (("señal", simulacion["pesos_señal"]), ("operado", simulacion["pesos_ejecutados"]), ("hoy", hoy)):
+        riesgo = pesos[qe.ACTIVOS_RIESGO]
+        debajo = (riesgo > 0) & (riesgo < qe.PISO_OPERATIVO)
+        assert not debajo.any().any(), (nombre, riesgo[debajo.any(axis=1)].index[:3].tolist())
+        assert np.allclose(pesos[qe.REFUGIO], 1.0 - riesgo.sum(axis=1), atol=1e-12), nombre
+
+
+def test_lo_que_queda_debajo_del_piso_va_a_shy_y_no_se_reparte():
+    """Un activo con señal cuya parte no llega a 2% no se compra; su peso va a SHY y los demás no cambian."""
+    lectura = qe.Lectura(
+        base=np.array([{"SPY": 0.6, "EEM": 0.015}.get(t, 0.0) for t in qe.UNIVERSO]),
+        cov=np.zeros((len(qe.UNIVERSO), len(qe.UNIVERSO))),
+        tendencia=np.array([np.nan if t == qe.REFUGIO else 1.0 for t in qe.UNIVERSO]),
+    )
+    pesos = pd.Series(qe._asignar(lectura, 1.0, 1.0, 1.0), index=qe.UNIVERSO)
+    assert pesos["EEM"] == 0.0  # 1,5% de renta variable: debajo del piso
+    assert pesos["SPY"] == 0.6
+    assert pesos["SHY"] == pytest.approx(0.4)
+
+
 def ventana_con_ultimo(**ultimos) -> pd.DataFrame:
     """200 ruedas planas en 100 y un último precio por activo: las dos medias quedan apenas sobre 100."""
     return pd.DataFrame(
@@ -266,7 +301,9 @@ def test_lo_operado_respeta_banda_topes_y_volatilidad(precios, perfil):
 def test_la_banda_se_cumple_en_cada_rebalanceo(precios, perfil):
     """Lo operado es k × (lo que ya había, si el cambio era chico y ningún tope obligó; si no, el objetivo).
 
-    k <= 1 es el único recorte proporcional permitido: el del volatility targeting.
+    k <= 1 es el único recorte proporcional permitido: el del volatility targeting. Una posición que
+    ese recorte deja debajo del piso operativo sale (queda en 0), y lo que ya había derivado debajo
+    del piso no se mantiene.
     """
     restricciones = next(
         {"vol_target": vol, "max_equity": equity, "max_single_asset": single}
@@ -281,17 +318,20 @@ def test_la_banda_se_cumple_en_cada_rebalanceo(precios, perfil):
         objetivo = simulacion["pesos_señal"].loc[t, columnas].to_numpy()
         previo = simulacion["pesos_previos"].loc[fecha, columnas].to_numpy()
         operado = operado[columnas].to_numpy()
-        chico = (np.abs(objetivo - previo) < qe.BANDA_NO_OPERACION) & (objetivo > 0) & (previo > 0)
+        chico = (np.abs(objetivo - previo) < qe.BANDA_NO_OPERACION) & (objetivo > 0) & (previo >= qe.PISO_OPERATIVO)
         assert (operado[objetivo == 0] == 0).all(), fecha
-        if not (objetivo > 0).any():
+        if not (operado > 0).any():
             continue
-        i = np.flatnonzero(objetivo > 0)[0]
+        i = np.flatnonzero(operado > 0)[0]
         candidatos = [1.0, operado[i] / objetivo[i]] + ([operado[i] / previo[i]] if chico[i] else [])
+
+        def explicado(k, base):
+            return np.isclose(operado, k * base, atol=1e-10) | ((operado == 0) & (k * base < qe.PISO_OPERATIVO))
+
         explica = [
             k
             for k in candidatos
-            if k <= 1 + 1e-9
-            and np.all(np.isclose(operado, k * objetivo, atol=1e-10) | (chico & np.isclose(operado, k * previo, atol=1e-10)))
+            if k <= 1 + 1e-9 and np.all(explicado(k, objetivo) | (chico & explicado(k, previo)))
         ]
         assert explica, fecha
         mantenidos += int((chico & np.isclose(operado, max(explica) * previo, atol=1e-10)).sum())
@@ -374,6 +414,25 @@ def test_si_lo_mantenido_pasa_la_volatilidad_objetivo_se_reduce():
     assert qe._volatilidad_ex_ante(pesos, cov) == pytest.approx(vol_target)
     assert pesos["SPY"] == pytest.approx(pesos["QQQ"])
     assert pesos.sum() == pytest.approx(1.0)
+
+
+def test_lo_que_el_recorte_de_volatilidad_deja_debajo_del_piso_sale():
+    historia = precios_sinteticos()
+    cov = qe._covarianza(qe._ventana_tendencia(historia), ["SPY", "QQQ"])
+    actuales = cartera(SPY=0.32, QQQ=0.021)
+    vol_target = 0.9 * qe._volatilidad_ex_ante(actuales, cov)  # el recorte lleva QQQ a 1,9%
+    pesos = aplicar(cartera(SPY=0.30, QQQ=0.021), actuales, vol_target=vol_target)
+    assert pesos["QQQ"] == 0.0
+    assert 0 < pesos["SPY"] < 0.32 and qe._volatilidad_ex_ante(pesos, cov) <= vol_target + 1e-12
+    assert pesos.sum() == pytest.approx(1.0)
+
+
+def test_lo_que_derivo_debajo_del_piso_vuelve_al_objetivo():
+    # EEM derivó a 1,9%: el cambio es menor que la banda, pero no se mantiene una posición debajo del piso.
+    pesos = aplicar(cartera(SPY=0.30, EEM=0.03), cartera(SPY=0.30, EEM=0.019))
+    assert pesos["EEM"] == 0.03
+    # Con el objetivo en 0 sale, como cualquier salida.
+    assert aplicar(cartera(SPY=0.30), cartera(SPY=0.30, EEM=0.019))["EEM"] == 0.0
 
 
 # --- Universo y fechas de inicio ---------------------------------------------
@@ -470,7 +529,7 @@ def test_benchmarks_sobre_las_mismas_fechas(precios):
     for referencia in resultado["benchmarks"].values():
         assert len(referencia["series"]["equity"]) == len(referencia["series"]["drawdown"]) == puntos
         assert referencia["series"]["equity"][0] == 100.0
-        assert {"cagr", "volatilidad", "sharpe", "max_drawdown"} <= set(referencia["metricas"])
+        assert {"cagr", "volatilidad", "sharpe", "sortino", "max_drawdown"} <= set(referencia["metricas"])
 
     # 100% SPY: se compra una vez, paga 10 bps y desde ahí replica el retorno total
     simulacion = qe.simular_walk_forward(precios, RESTRICCIONES["agresivo"])
@@ -523,6 +582,44 @@ def test_stress_tests_del_backtest(precios):
 
 
 # --- Salida y formulario -----------------------------------------------------
+
+
+@pytest.mark.parametrize("perfil", [nombre for _, nombre, *_ in qe.PERFILES])
+def test_el_regimen_lee_el_filtro_d1_y_cuadra_con_la_cartera(precios, perfil):
+    """La tarjeta de régimen cuenta los activos al 100%, 50% y 0% con el mismo filtro que arma la
+    cartera; los que tienen señal son exactamente los ETFs de riesgo en cartera más los que dejó
+    afuera el piso operativo."""
+    resultado = qe.run_backtest(precios, restricciones_de(perfil))
+    regimen, tendencia = resultado["regimen"], resultado["tendencia_hoy"]
+    filtro = regimen["filtro"]
+    for nombre, nivel in (("completo", 1.0), ("medio", 0.5), ("cero", 0.0)):
+        assert filtro[nombre] == [t for t, e in tendencia.items() if e == nivel], nombre
+    con_señal = set(filtro["completo"] + filtro["medio"])
+    assert set(regimen["activos_en_tendencia"]) == con_señal
+    assert regimen["activos_fuera_de_tendencia"] == filtro["cero"]
+    en_cartera = {t for t in qe.ACTIVOS_RIESGO if resultado["pesos_hoy"][t] > 0}
+    fuera = set(resultado["fuera_por_piso_hoy"])
+    assert en_cartera | fuera == con_señal and not en_cartera & fuera
+    assert resultado["piso_operativo"] == qe.PISO_OPERATIVO
+    exposicion_spy = tendencia[qe.REFERENCIA_REGIMEN]
+    esperado = (
+        "Risk-On" if exposicion_spy == 1 and regimen["amplitud"] >= 0.5
+        else "Risk-Off" if exposicion_spy == 0 and regimen["amplitud"] < 0.5
+        else "Transición"
+    )
+    assert regimen["regimen"] == esperado
+
+
+def test_sortino_sobre_shy_calculado_a_mano():
+    fechas = pd.bdate_range("2020-01-01", periods=4)
+    retornos = pd.Series([0.02, -0.01, 0.03, -0.02], index=fechas)
+    refugio = pd.Series([0.001, 0.001, 0.001, 0.001], index=fechas)
+    equity = pd.concat([pd.Series([100.0], index=[fechas[0] - pd.Timedelta(days=1)]), 100 * (1 + retornos).cumprod()])
+    simulacion = {"retornos": retornos, "retornos_refugio": refugio, "equity": equity,
+                  "drawdown": equity / equity.cummax() - 1, "turnover": pd.Series([1.0], index=fechas[:1])}
+    exceso = np.array([0.019, -0.011, 0.029, -0.021])
+    bajista = np.sqrt((0.011**2 + 0.021**2) / 4)  # los días sobre SHY cuentan como 0
+    assert qe.calcular_metricas(simulacion)["sortino"] == pytest.approx(exceso.mean() / bajista * np.sqrt(252))
 
 
 def test_el_resultado_es_serializable(precios):

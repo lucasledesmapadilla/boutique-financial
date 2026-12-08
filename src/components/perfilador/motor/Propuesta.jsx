@@ -46,7 +46,7 @@ function Bloque({ nombre, children }) {
   )
 }
 
-function Pares({ items, columnas = 'grid-cols-4' }) {
+function Pares({ items, columnas = 'grid-cols-4', children }) {
   return (
     <dl className={`grid gap-3 ${columnas}`}>
       {items.map(([nombre, valor]) => (
@@ -55,6 +55,7 @@ function Pares({ items, columnas = 'grid-cols-4' }) {
           <dd className="break-words font-serif text-[15px] font-semibold lining-nums leading-5">{valor}</dd>
         </div>
       ))}
+      {children}
     </dl>
   )
 }
@@ -84,7 +85,7 @@ export default function Propuesta({ datos, idioma }) {
 
   return (
     <article className="propuesta-impresion text-[11px] leading-[15px] text-ink">
-      <header className="flex items-end justify-between gap-4 rounded-[2px] bg-night px-5 py-3 text-white">
+      <header className="flex items-end justify-between gap-4 rounded-[2px] bg-night px-5 py-2 text-white">
         <div>
           <p className="text-[9.5px] font-bold uppercase tracking-[0.18em] text-gold">{MARCA}</p>
           <h1 className="title-serif mt-1 text-[24px]">{p.titulo}</h1>
@@ -113,8 +114,9 @@ export default function Propuesta({ datos, idioma }) {
       </Bloque>
 
       <Bloque nombre={t.restricciones}>
-        <Pares items={textos.restricciones} />
-        <p className="mt-1 text-slate">{textos.topes}</p>
+        <Pares items={textos.restricciones}>
+          <p className="self-center text-[10px] leading-[13px] text-slate">{textos.topes}</p>
+        </Pares>
       </Bloque>
 
       <Bloque nombre={t.regimen}>
@@ -133,8 +135,8 @@ export default function Propuesta({ datos, idioma }) {
             <p className="text-slate">{tactica.frase}</p>
           </div>
         )}
-        {/* Cuatro columnas: aun con los 24 ETFs en cartera la propuesta sigue entrando en una hoja. */}
-        <ul className="columns-4 gap-4 tabular-nums">
+        {/* Cinco columnas: aun con los 24 ETFs en cartera la propuesta sigue entrando en una hoja. */}
+        <ul className="columns-5 gap-3 tabular-nums">
           {cartera.conPeso.map(({ etf, peso, clase }) => (
             <li key={etf} className="flex break-inside-avoid items-baseline gap-1.5 border-b border-sand py-px">
               <strong className="w-8 shrink-0">{etf}</strong>
@@ -171,7 +173,7 @@ export default function Propuesta({ datos, idioma }) {
                 <th scope="row" className="py-px text-left font-normal">{fila}</th>
                 {CARTERAS.map((c) => (
                   <td key={c} className={`py-px text-right ${c === 'estrategia' ? 'font-bold' : ''}`}>
-                    {formatear(metricasDe[c][clave], tipo)}
+                    {formatear(metricasDe[c][clave] ?? null, tipo)}
                   </td>
                 ))}
               </tr>

@@ -126,6 +126,64 @@ def leer_mercado_original(precios_hasta_t, previo):
     return base, cov, tendencia, estado
 
 
+def asignar_original(lectura, vol_target, max_equity, max_single):
+    """D1 + piso operativo paso por paso, como en el análisis que lo eligió: activo por activo, el
+    presupuesto de su clase con el tope; después piso, volatilidad, recorte, y de nuevo, hasta que
+    ninguna posición de riesgo quede debajo de 2% y la volatilidad no pase el techo."""
+    presupuesto = qe.asignacion_estrategica(max_equity)
+    pesos = np.zeros(len(qe.UNIVERSO))
+    for t in qe.ACTIVOS_RIESGO:
+        i = qe._POSICION[t]
+        pesos[i] = min(lectura.base[i] * presupuesto[qe.CLASES[t]], max_single)
+    total_equity = pesos[qe._ES_RENTA_VARIABLE].sum()
+    if total_equity > max_equity:  # con toda la renta variable en tendencia la suma puede pasarse por un bit
+        pesos[qe._ES_RENTA_VARIABLE] *= max_equity / total_equity
+    for _ in range(len(qe.UNIVERSO) + 1):
+        for t in qe.ACTIVOS_RIESGO:
+            if pesos[qe._POSICION[t]] < qe.PISO_OPERATIVO:
+                pesos[qe._POSICION[t]] = 0.0
+        vol = qe._volatilidad(pesos, lectura.cov)
+        if vol <= vol_target + qe.TOLERANCIA:
+            break
+        pesos = pesos * (vol_target / vol)
+    else:
+        raise AssertionError("el piso no terminó")
+    pesos[qe._POSICION[qe.REFUGIO]] = max(1.0 - pesos[qe._ES_RIESGO].sum(), 0.0)
+    return pesos
+
+
+def operar_con_banda_original(objetivo, actuales, cov, limites, banda):
+    """La banda de no-operación de D1, con lo derivado debajo del piso fuera de la banda y el mismo
+    piso + volatilidad de asignar_original al final."""
+    vol_target, max_equity, max_single = limites
+    pesos = objetivo.copy()
+    for i in range(len(qe.UNIVERSO)):
+        if abs(objetivo[i] - actuales[i]) < banda and objetivo[i] > 0 and actuales[i] >= qe.PISO_OPERATIVO:
+            pesos[i] = actuales[i]
+        if pesos[i] > max_single + qe.TOLERANCIA:
+            pesos[i] = objetivo[i]
+    for grupo, limite in ((qe._ES_RENTA_VARIABLE, max_equity), (qe._ES_RIESGO, 1.0)):
+        posiciones = np.flatnonzero(grupo)
+        excedente = pesos[posiciones] - objetivo[posiciones]
+        for i in posiciones[np.argsort(-excedente, kind="stable")]:
+            if pesos[grupo].sum() <= limite + qe.TOLERANCIA:
+                break
+            pesos[i] = objetivo[i]
+    pesos[qe._POSICION[qe.REFUGIO]] = 0.0
+    for _ in range(len(qe.UNIVERSO) + 1):
+        for i in np.flatnonzero(qe._ES_RIESGO):
+            if pesos[i] < qe.PISO_OPERATIVO:
+                pesos[i] = 0.0
+        vol = qe._volatilidad(pesos, cov)
+        if vol <= vol_target + qe.TOLERANCIA:
+            break
+        pesos = pesos * (vol_target / vol)
+    else:
+        raise AssertionError("el piso no terminó")
+    pesos[qe._POSICION[qe.REFUGIO]] = max(1.0 - pesos[qe._ES_RIESGO].sum(), 0.0)
+    return pesos
+
+
 def texto(resultado) -> str:
     return json.dumps(resultado, allow_nan=False)
 
@@ -178,6 +236,27 @@ def test_la_lectura_del_mercado_da_los_mismos_bits(precios):
     assert cambios_por_memoria > 0  # la memoria decide en algún mes: el test la ejercita
 
 
+@pytest.mark.parametrize("perfil", [nombre for _, nombre, *_ in qe.PERFILES])
+def test_el_piso_operativo_da_los_mismos_bits(precios, perfil, monkeypatch):
+    """La asignación y la banda con piso dan exactamente lo mismo que el procedimiento paso por paso,
+    mes por mes y en todo el walk-forward, y el piso actúa en algún mes (el test lo ejercita)."""
+    limites = next((vol, equity, single) for _, nombre, vol, equity, single in qe.PERFILES if nombre == perfil)
+    restricciones = dict(zip(("vol_target", "max_equity", "max_single_asset"), limites))
+    mercado = qe.preparar_mercado(precios)
+    recortados = 0
+    for fecha, lectura in mercado.items():
+        pesos = qe._asignar(lectura, *limites)
+        assert np.array_equal(pesos, asignar_original(lectura, *limites)), fecha
+        recortados += int(((lectura.base > 0) & (pesos == 0) & qe._ES_RIESGO).any())
+    assert recortados > 0
+    rapido = qe.simular_walk_forward(precios, restricciones, mercado=mercado)
+    monkeypatch.setattr(qe, "_asignar", asignar_original)
+    monkeypatch.setattr(qe, "_operar_con_banda", operar_con_banda_original)
+    lento = qe.simular_walk_forward(precios, restricciones, mercado=mercado)
+    for clave in ("pesos_señal", "pesos_ejecutados", "turnover", "equity"):
+        assert np.array_equal(rapido[clave].to_numpy(), lento[clave].to_numpy()), clave
+
+
 def test_la_tendencia_usa_la_misma_media_que_pandas():
     rng = np.random.default_rng(11)
     columnas = {}
@@ -192,9 +271,6 @@ def test_la_tendencia_usa_la_misma_media_que_pandas():
             serie[-1] = serie.mean() + rng.choice([-1.0, 0.0, 1.0]) * np.spacing(serie.mean())
             columnas[f"a{i}"] = serie
     ventana = pd.DataFrame(columnas)
-    esperado = [t for t in ventana if ventana[t].iloc[-1] >= ventana[t].mean()]
-    assert qe._en_tendencia(ventana, list(ventana)) == esperado
-    assert qe._en_tendencia(ventana, []) == []
     previos = {t: (bool(rng.integers(2)), bool(rng.integers(2))) for t in list(ventana)[::2]}
     for previo in ({}, previos):
         esperado = [escalon_original(ventana[t], previo.get(t)) for t in ventana]

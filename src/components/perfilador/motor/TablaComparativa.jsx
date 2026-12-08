@@ -6,6 +6,7 @@ const FILAS = (t) => [
   [t.cagr, 'cagr', 'porcentaje', 'mayor'],
   [t.vol, 'volatilidad', 'porcentaje', 'menor'],
   [t.sharpe, 'sharpe', 'numero', 'mayor'],
+  [t.sortino, 'sortino', 'numero', 'mayor'],
   [t.maxDD, 'max_drawdown', 'porcentaje', 'mayor'],
 ]
 
@@ -47,7 +48,7 @@ export default function TablaComparativa({ metricas, benchmarks, idioma, compact
       </thead>
       <tbody>
         {FILAS(t).map(([fila, clave, tipo, mejorEs]) => {
-          const datos = CARTERAS.map((c) => valores[c][clave])
+          const datos = CARTERAS.map((c) => valores[c][clave] ?? null)
           const validos = datos.filter((v) => v !== null)
           const mejor = mejorEs === 'mayor' ? Math.max(...validos) : Math.min(...validos)
           const escala = Math.max(...validos.map(Math.abs)) || 1

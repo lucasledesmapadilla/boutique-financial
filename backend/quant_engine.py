@@ -55,6 +55,7 @@ MIN_ACTIVOS_INICIO = 5  # el backtest arranca cuando hay al menos 5 activos de r
 REZAGO = 1  # ruedas entre la señal (cierre de t) y la operación
 VENTANA_TENDENCIA_MEDIA = 126  # segunda media del filtro de tendencia escalonado (unos seis meses)
 HISTERESIS = 0.02  # el precio tiene que alejarse más de 2% de una media para que su lectura cambie de lado
+PISO_OPERATIVO = 0.02  # ninguna posición de riesgo queda por debajo de 2%: lo que no llega va a SHY
 # Presupuesto estratégico fuera de la renta variable: un tercio a alternativos, hasta 10%; el resto a renta fija.
 FRACCION_ALTERNATIVOS = 1 / 3
 TOPE_ALTERNATIVOS = 0.10
@@ -226,19 +227,6 @@ def _activos_con_historia(
     return [t for t, existe in zip(ACTIVOS_RIESGO, suficientes & completos) if existe]
 
 
-def _en_tendencia(ventana: pd.DataFrame, activos: list[str]) -> list[str]:
-    """Los activos cuyo último precio está en o por encima de su media simple de 200 ruedas.
-
-    La media es suma sobre cantidad, con la suma de cada activo sobre sus 200 precios seguidos en memoria
-    (el mismo cálculo que hace Series.mean()), para que el resultado no cambie un solo bit.
-    """
-    if not activos:
-        return []
-    valores = ventana[activos].to_numpy()
-    medias = np.ascontiguousarray(valores.T).sum(axis=1) / len(ventana)
-    return [t for t, por_encima in zip(activos, valores[-1] >= medias) if por_encima]
-
-
 def _covarianza(ventana: pd.DataFrame, activos: list[str]) -> pd.DataFrame:
     """Covarianza anualizada de las últimas 63 ruedas de la ventana."""
     retornos = ventana[activos].iloc[-(VENTANA_VOL + 1) :].pct_change(fill_method=None).iloc[1:]
@@ -274,7 +262,8 @@ def _exposicion_por_tendencia(
     ruedas y contra su media de 126, cada una con la banda de histéresis de _cruces_con_histeresis.
     Con las dos a favor el activo usa el 100% de su parte; con una, el 50%; con ninguna, nada.
     Lo que no usa va a SHY. `previo` es el estado del cierre de mes anterior; devuelve el nuevo.
-    Las medias son suma sobre cantidad, como en _en_tendencia, para no cambiar un bit respecto de pandas.
+    Las medias son suma sobre cantidad, con la suma de cada activo sobre sus precios seguidos en memoria
+    (el mismo cálculo que hace Series.mean()), para no cambiar un bit respecto de pandas.
     """
     if not activos:
         return np.zeros(0), {}
@@ -364,6 +353,28 @@ def _volatilidad(pesos: np.ndarray, cov: np.ndarray) -> float:
     return float(np.sqrt(max(pesos @ cov @ pesos, 0.0)))
 
 
+def _piso_y_volatilidad(pesos: np.ndarray, cov: np.ndarray, vol_target: float) -> tuple[np.ndarray, float]:
+    """Piso operativo y control de volatilidad sobre los pesos de riesgo; el remanente va a SHY.
+
+    Las posiciones de riesgo menores a PISO_OPERATIVO pasan a 0 (su peso va a SHY, no se reparte).
+    Si la volatilidad estimada supera el techo, todo el riesgo se reduce en proporción; como eso
+    puede dejar posiciones debajo del piso, se repite hasta que ninguna lo esté y la volatilidad
+    no supere el techo. Cada vuelta que recorta saca al menos una posición en la siguiente, así que
+    termina. Devuelve los pesos (suman 1) y el factor total del recorte (1 si no recortó).
+    """
+    pesos = np.where(_ES_RIESGO, pesos, 0.0)
+    factor = 1.0
+    while True:
+        pesos[_ES_RIESGO & (pesos < PISO_OPERATIVO)] = 0.0
+        vol = _volatilidad(pesos, cov)
+        if vol <= vol_target + TOLERANCIA:
+            break
+        pesos *= vol_target / vol
+        factor *= vol_target / vol
+    pesos[_POSICION[REFUGIO]] = max(1.0 - pesos[_ES_RIESGO].sum(), 0.0)
+    return pesos, factor
+
+
 def _asignar_con_detalle(
     lectura: Lectura, vol_target: float, max_equity: float, max_single: float
 ) -> tuple[np.ndarray, float]:
@@ -373,13 +384,7 @@ def _asignar_con_detalle(
     total_equity = pesos[_ES_RENTA_VARIABLE].sum()
     if total_equity > max_equity:  # por construcción no pasa; queda como resguardo
         pesos[_ES_RENTA_VARIABLE] *= max_equity / total_equity
-    factor = 1.0
-    vol_cartera = _volatilidad(pesos, lectura.cov)
-    if vol_cartera > vol_target:
-        factor = vol_target / vol_cartera
-        pesos *= factor
-    pesos[_POSICION[REFUGIO]] = max(1.0 - pesos[_ES_RIESGO].sum(), 0.0)
-    return pesos, factor
+    return _piso_y_volatilidad(pesos, lectura.cov, vol_target)
 
 
 def _asignar(lectura: Lectura, vol_target: float, max_equity: float, max_single: float) -> np.ndarray:
@@ -403,8 +408,10 @@ def calcular_pesos_adaptativos(
        de lado recién cuando el precio se aleja más de 2% de la media; dentro de esa banda se mantiene
        la del cierre de mes anterior.
     4. Tope por activo. El excedente no se reparte: va al refugio.
-    5. Volatility targeting con la covarianza de 63 ruedas; solo reduce, nunca apalanca.
-    6. El remanente va a SHY (al que no se le aplica max_single_asset): es el único refugio defensivo.
+    5. Piso operativo: una posición de riesgo menor a 2% no se arma; su peso va al refugio.
+    6. Volatility targeting con la covarianza de 63 ruedas; solo reduce, nunca apalanca. Si el recorte
+       deja posiciones debajo del piso, salen y se vuelve a medir.
+    7. El remanente va a SHY (al que no se le aplica max_single_asset): es el único refugio defensivo.
     """
     limites = _validar_restricciones(constraints)
     _validar_precios(precios_hasta_t)
@@ -424,7 +431,8 @@ def _operar_con_banda(
     banda: float,
 ) -> np.ndarray:
     vol_target, max_equity, max_single = limites
-    mantener = (np.abs(objetivo - actuales) < banda) & (objetivo > 0) & (actuales > 0)
+    # Lo que derivó por debajo del piso no se mantiene: vuelve al objetivo (o sale, si el objetivo es 0).
+    mantener = (np.abs(objetivo - actuales) < banda) & (objetivo > 0) & (actuales >= PISO_OPERATIVO)
     pesos = np.where(mantener, actuales, objetivo)
     pesos = np.where(pesos > max_single + TOLERANCIA, objetivo, pesos)
 
@@ -436,12 +444,7 @@ def _operar_con_banda(
                 break
             pesos[i] = objetivo[i]
 
-    riesgo = np.where(_ES_RIESGO, pesos, 0.0)
-    vol = _volatilidad(riesgo, cov)
-    if vol > vol_target + TOLERANCIA:
-        riesgo *= vol_target / vol
-    riesgo[_POSICION[REFUGIO]] = max(1.0 - riesgo.sum(), 0.0)
-    return riesgo
+    return _piso_y_volatilidad(pesos, cov, vol_target)[0]
 
 
 def aplicar_banda(
@@ -456,13 +459,15 @@ def aplicar_banda(
     `actuales` son los pesos ya derivados al momento de operar; `precios_hasta_t` termina
     en la fecha de la señal, así que no se usa ningún dato posterior a ella.
 
-    1. Si una posición abierta difiere del objetivo en menos que la banda, se queda como está.
+    1. Si una posición abierta difiere del objetivo en menos que la banda, se queda como está,
+       salvo que haya derivado por debajo del piso operativo (2%).
     2. Entradas (de 0 a un objetivo positivo) y salidas (objetivo 0) se ejecutan siempre:
        con muchos activos, una posición nueva de menos de 5% no se compraría nunca.
     3. Los topes mandan sobre la banda: el activo que supera max_single_asset vuelve al
        objetivo, y si la renta variable o el total se pasan, se vuelve al objetivo
        empezando por el mayor excedente.
-    4. Volatility targeting: si lo mantenido supera vol_target, se reduce en proporción.
+    4. Volatility targeting: si lo mantenido supera vol_target, se reduce en proporción, y lo que
+       ese recorte deje por debajo del piso sale.
     5. El remanente va a SHY, que no tiene banda propia.
     """
     limites = _validar_restricciones(constraints)
@@ -728,29 +733,40 @@ def calcular_metricas(simulacion: Mapping) -> dict:
     retornos = simulacion["retornos"]
     anios = len(retornos) / DIAS_ANIO
     cagr = (simulacion["equity"].iloc[-1] / 100.0) ** (1.0 / anios) - 1.0
-    exceso = retornos - simulacion["retornos_refugio"]  # Sharpe sobre SHY como tasa libre de riesgo
+    exceso = retornos - simulacion["retornos_refugio"]  # Sharpe y Sortino sobre SHY como tasa libre de riesgo
     desvio = exceso.std()
+    desvio_bajista = float(np.sqrt((np.minimum(exceso, 0.0) ** 2).mean()))  # solo los días bajo SHY
     max_dd = float(simulacion["drawdown"].min())
     return {
         "cagr": float(cagr),
         "volatilidad": float(retornos.std() * np.sqrt(DIAS_ANIO)),
         "sharpe": float(exceso.mean() / desvio * np.sqrt(DIAS_ANIO)) if desvio > 0 else None,
+        "sortino": float(exceso.mean() / desvio_bajista * np.sqrt(DIAS_ANIO)) if desvio_bajista > 0 else None,
         "max_drawdown": max_dd,
         "calmar": float(cagr / abs(max_dd)) if max_dd < 0 else None,
         "turnover_anual": float(simulacion["turnover"].sum() / anios),
     }
 
 
-def resumen_regimen(precios_hasta_t: pd.DataFrame) -> dict:
-    """Foto del mercado al cierre de la última fecha: tendencia, amplitud y volatilidad."""
+def resumen_regimen(precios_hasta_t: pd.DataFrame, lectura: Lectura | None = None) -> dict:
+    """Foto del mercado al cierre de la última fecha: el filtro de tendencia D1 y la volatilidad.
+
+    Lee el mismo filtro que arma la cartera (medias de 200 y 126 ruedas con histéresis y memoria), así
+    que el régimen nunca contradice los pesos. `lectura`, si se pasa, tiene que ser
+    leer_mercado_hoy(precios_hasta_t). Risk-On: SPY al 100% y exposición media del filtro de al menos
+    50%; Risk-Off: SPY al 0% y exposición media menor a 50%; si no, Transición.
+    """
     _validar_precios(precios_hasta_t)
+    if lectura is None:
+        lectura = leer_mercado_hoy(precios_hasta_t)
     ventana = _ventana_tendencia(precios_hasta_t)
-    candidatos = _activos_con_historia(precios_hasta_t, ventana)
+    exposicion = {t: float(lectura.tendencia[_POSICION[t]]) for t in ACTIVOS_RIESGO}
+    candidatos = [t for t, e in exposicion.items() if not np.isnan(e)]
     if REFERENCIA_REGIMEN not in candidatos:
         raise ValueError(f"No hay historia suficiente de {REFERENCIA_REGIMEN}")
 
-    en_tendencia = _en_tendencia(ventana, candidatos)
-    amplitud = len(en_tendencia) / len(candidatos)
+    filtro = {nombre: [t for t in candidatos if exposicion[t] == nivel] for nombre, nivel in (("completo", 1.0), ("medio", 0.5), ("cero", 0.0))}
+    amplitud = float(np.mean([exposicion[t] for t in candidatos]))  # exposición media que deja el filtro
     referencia = ventana[REFERENCIA_REGIMEN]
     distancia = float(referencia.iloc[-1] / referencia.mean() - 1.0)
 
@@ -759,9 +775,10 @@ def resumen_regimen(precios_hasta_t: pd.DataFrame) -> dict:
     vol_actual = float(vol_movil.iloc[-1])
     percentil = float((vol_movil <= vol_actual).mean())
 
-    if distancia >= 0 and amplitud >= 0.5:
+    spy = exposicion[REFERENCIA_REGIMEN]
+    if spy == 1.0 and amplitud >= 0.5:
         regimen = "Risk-On"
-    elif distancia < 0 and amplitud < 0.5:
+    elif spy == 0.0 and amplitud < 0.5:
         regimen = "Risk-Off"
     else:
         regimen = "Transición"
@@ -771,8 +788,9 @@ def resumen_regimen(precios_hasta_t: pd.DataFrame) -> dict:
         "regimen": regimen,
         "spy_vs_sma200": distancia,
         "amplitud": amplitud,
-        "activos_en_tendencia": en_tendencia,
-        "activos_fuera_de_tendencia": [t for t in candidatos if t not in en_tendencia],
+        "filtro": filtro,  # activos de riesgo con historia al 100%, al 50% y al 0% de su parte
+        "activos_en_tendencia": filtro["completo"] + filtro["medio"],  # con señal (100% o 50%)
+        "activos_fuera_de_tendencia": filtro["cero"],
         "spy_vol_63d": vol_actual,
         "percentil_vol": percentil,
         "nivel_volatilidad": "alta" if percentil >= 0.8 else "baja" if percentil <= 0.2 else "normal",
@@ -818,6 +836,7 @@ def precalcular(
         raise ValueError("No hay ruedas posteriores a la primera señal")
     ordenes = pd.DatetimeIndex(list(origen))
     diarios = _preparar_diarios(precios)
+    lectura_hoy = leer_mercado_hoy(precios, mercado)
     simulaciones = {
         nombre: simular_benchmark(precios, pesos, ordenes, costo_bps, diarios) for nombre, pesos in BENCHMARKS.items()
     }
@@ -833,8 +852,8 @@ def precalcular(
             nombre: {"pesos": BENCHMARKS[nombre], "metricas": calcular_metricas(s), "series": _series(s)}
             for nombre, s in simulaciones.items()
         },
-        regimen=resumen_regimen(precios),
-        lectura_hoy=leer_mercado_hoy(precios, mercado),
+        regimen=resumen_regimen(precios, lectura_hoy),
+        lectura_hoy=lectura_hoy,
     )
 
 
@@ -870,6 +889,8 @@ def run_backtest(
     por_clase = pesos_hoy.groupby(pd.Series(CLASES)).sum()
     _, recorte_hoy = _asignar_con_detalle(precalculo.lectura_hoy, *limites)
     tendencia_hoy = precalculo.lectura_hoy.tendencia
+    # Activos con señal del filtro que no están en cartera: el piso operativo los dejó afuera.
+    fuera_por_piso = [t for t in ACTIVOS_RIESGO if tendencia_hoy[_POSICION[t]] > 0 and not pesos_hoy[t] > 0]
 
     return {
         "periodo": {"inicio": equity.index[0].date().isoformat(), "fin": equity.index[-1].date().isoformat()},
@@ -886,6 +907,8 @@ def run_backtest(
             for t in ACTIVOS_RIESGO
         },
         "recorte_volatilidad_hoy": float(recorte_hoy),
+        "piso_operativo": PISO_OPERATIVO,
+        "fuera_por_piso_hoy": fuera_por_piso,
         "series": {"fechas": precalculo.fechas, **_series(simulacion)},
         # Mismas fechas que series["fechas"].
         "benchmarks": {nombre: dict(referencia) for nombre, referencia in precalculo.referencias.items()},
